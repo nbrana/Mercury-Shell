@@ -1,0 +1,95 @@
+# Mercury bash setup. Installed to ~/.bashrc by mercury-dotfiles-install.
+# Put your own exports, aliases and functions in ~/.bashrc.local (sourced last).
+
+# Environment for every shell, including non-interactive ones.
+EDITOR=nvim
+editor_command="${XDG_STATE_HOME:-$HOME/.local/state}/mercury/defaults/editor-command"
+if [[ -r $editor_command ]]; then
+  read -r EDITOR <"$editor_command" || true
+fi
+export EDITOR SUDO_EDITOR="$EDITOR" BAT_THEME=ansi MANROFFOPT="-c"
+if command -v bat >/dev/null 2>&1; then
+  export MANPAGER="sh -c 'col -bx | bat -l man -p'"
+fi
+
+case ":$PATH:" in
+  *":$HOME/.local/bin:"*) ;;
+  *) export PATH="$PATH:$HOME/.local/bin" ;;
+esac
+
+# Everything below is for interactive shells only.
+[[ $- != *i* ]] && return
+
+shopt -s histappend checkwinsize
+HISTCONTROL=ignoreboth
+HISTSIZE=32768
+HISTFILESIZE=$HISTSIZE
+
+if ! shopt -oq posix && [[ -f /usr/share/bash-completion/bash_completion ]]; then
+  source /usr/share/bash-completion/bash_completion
+fi
+
+# Tool setup. Each line does nothing when the tool is not installed.
+if command -v mise >/dev/null 2>&1; then
+  set +h # mise needs command hashing off
+  eval "$(mise activate bash)"
+fi
+if command -v starship >/dev/null 2>&1; then
+  eval "$(starship init bash)"
+fi
+if command -v zoxide >/dev/null 2>&1; then
+  eval "$(zoxide init bash)"
+  # cd jumps by history when the path is not a directory, and says where it went.
+  cd() {
+    if (( $# == 0 )); then
+      builtin cd ~ || return
+    elif [[ -d $1 ]]; then
+      builtin cd "$1" || return
+    elif z "$@"; then
+      pwd
+    else
+      echo "Error: Directory not found"
+      return 1
+    fi
+  }
+fi
+if command -v fzf >/dev/null 2>&1 && [[ -f /usr/share/fzf/key-bindings.bash ]]; then
+  # Ctrl-R, Ctrl-T and Alt-C. Completion is left out to keep shell start quick.
+  source /usr/share/fzf/key-bindings.bash
+fi
+
+# Aliases
+if command -v eza >/dev/null 2>&1; then
+  alias ls='eza -lh --group-directories-first --icons=auto'
+  alias lsa='ls -a'
+  alias lt='eza --tree --level=2 --long --icons --git'
+  alias lta='lt -a'
+fi
+if command -v bat >/dev/null 2>&1; then
+  alias ff="fzf --preview 'bat --style=numbers --color=always {}'"
+fi
+if command -v nvim >/dev/null 2>&1; then
+  n() { if (( $# == 0 )); then command nvim .; else command nvim "$@"; fi; }
+fi
+alias ..='cd ..'
+alias ...='cd ../..'
+alias ....='cd ../../..'
+alias d='docker'
+alias t='tmux attach || tmux new -s Work'
+alias g='git'
+alias gcm='git commit -m'
+alias gcam='git commit -a -m'
+alias gcad='git commit -a --amend'
+
+open() (
+  xdg-open "$@" >/dev/null 2>&1 &
+)
+
+# Mercury functions (archives, SSH helpers, worktrees, tmux layouts).
+if [[ -r ${XDG_CONFIG_HOME:-$HOME/.config}/mercury/bash/functions.sh ]]; then
+  source "${XDG_CONFIG_HOME:-$HOME/.config}/mercury/bash/functions.sh"
+fi
+
+if [[ -r $HOME/.bashrc.local ]]; then
+  source "$HOME/.bashrc.local"
+fi

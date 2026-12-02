@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+
+# Prints the name of the theme last set with mercury-theme-set. Before any theme is set,
+# the shell runs on its built-in palette, which is catppuccin. Usage: mercury-theme-current
+set -euo pipefail
+
+name=$(head -n 1 -- "$HOME/.config/mercury/theme/name" 2>/dev/null || true)
+echo "${name:-catppuccin}"

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# mercury-niri-close-all: ask every open window to close, then focus workspace 1.
+# niri has no close-all action, so this sends close-window for each window id from
+# `niri msg -j windows`. Apps get the normal close request and may still ask to save.
+# Bound to Ctrl+Alt+Delete in niri/mercury.kdl (Omarchy: omarchy-hyprland-window-close-all).
+set -euo pipefail
+
+if ! command -v jq >/dev/null 2>&1; then
+  echo "mercury-niri-close-all: needs jq" >&2
+  exit 1
+fi
+
+ids=$(niri msg -j windows | jq -r '.[].id')
+for id in $ids; do
+  niri msg action close-window --id "$id" || true
+done
+
+niri msg action focus-workspace 1 || true

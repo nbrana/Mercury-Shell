@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+
+# Prints the absolute path of each still background for the current theme: the user's own
+# in ~/.config/mercury/themes/<theme>/backgrounds/ and those in the repo's themes/<theme>/
+# backgrounds/. Usage: mercury-background-list
+set -euo pipefail
+export LC_ALL=C
+
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+ROOT=$(dirname -- "$(dirname -- "$SELF")")
+theme=$(head -n 1 -- "$HOME/.config/mercury/theme/name" 2>/dev/null || true)
+theme=${theme:-catppuccin}
+
+for dir in "$HOME/.config/mercury/themes/$theme/backgrounds" "$ROOT/themes/$theme/backgrounds"; do
+  [[ -d $dir ]] || continue
+  find -L "$dir" -maxdepth 1 -type f \
+    \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.bmp' \) -print
+done | sort

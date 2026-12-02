@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# SSH agent that asks for key passphrases in a graphical dialog (gcr-ssh-agent). Port of Omarchy's
+# omarchy-setup-security-ssh-agent. It runs as your user, so it needs no root.
+# Usage: mercury-security-ssh-agent [status | enable | disable] [--dry-run]
+set -euo pipefail
+
+unit="gcr-ssh-agent.socket"
+env_file="${XDG_CONFIG_HOME:-$HOME/.config}/environment.d/90-gcr-ssh-agent.conf"
+
+usage() {
+  echo "Usage: mercury-security-ssh-agent [status | enable | disable] [--dry-run]" >&2
+  exit 2
+}
+
+dry_run=0
+action=${1:-status}
+if [[ ${2:-} == --dry-run ]]; then
+  dry_run=1
+elif [[ -n ${2:-} ]]; then
+  usage
+fi
+
+status() {
+  # is-enabled and is-active print their answer and exit non-zero for "no", so take the text alone.
+  local enabled active
+  enabled=$(systemctl --user is-enabled "$unit" 2>/dev/null || true)
+  active=$(systemctl --user is-active "$unit" 2>/dev/null || true)
+  echo "Socket:  ${enabled:-unknown}"
+  echo "Active:  ${active:-unknown}"
+  if [[ -f $env_file ]]; then
+    echo "Env:     $env_file"
+  else
+    echo "Env:     not set (SSH_AUTH_SOCK is the default agent)"
+  fi
+}
+
+enable() {
+  if ! systemctl --user cat "$unit" >/dev/null 2>&1; then
+    echo "$unit is missing. Install it: sudo pacman -S gcr" >&2
+    exit 1
+  fi
+  if (( dry_run )); then
+    echo "would run: systemctl --user enable --now $unit"
+    echo "would write $env_file with: SSH_AUTH_SOCK=\$XDG_RUNTIME_DIR/gcr/ssh"
+    exit 0
+  fi
+  systemctl --user enable --now "$unit"
+  mkdir -p "$(dirname "$env_file")"
+  # Written literally: systemd expands $XDG_RUNTIME_DIR when the session starts.
+  printf '%s\n' 'SSH_AUTH_SOCK=$XDG_RUNTIME_DIR/gcr/ssh' >"$env_file"
+  echo "SSH agent enabled. Log out and back in so every program sees SSH_AUTH_SOCK."
+  echo "The first use of a passphrase-protected key opens a dialog, with an option to remember it in the keyring."
+}
+
+disable() {
+  if (( dry_run )); then
+    echo "would run: systemctl --user disable --now $unit"
+    echo "would remove $env_file"
+    exit 0
+  fi
+  systemctl --user disable --now "$unit" 2>/dev/null || true
+  rm -f "$env_file"
+  echo "SSH agent disabled. Log out and back in to finish."
+}
+
+case "$action" in
+  status) status ;;
+  enable) enable ;;
+  disable) disable ;;
+  *) usage ;;
+esac

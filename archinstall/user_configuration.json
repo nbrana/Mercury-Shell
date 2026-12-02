@@ -1,0 +1,71 @@
+{
+  "audio_config": {
+    "audio": "pipewire"
+  },
+  "network_config": {
+    "type": "nm"
+  },
+  "services": [
+    "NetworkManager",
+    "bluetooth",
+    "upower",
+    "power-profiles-daemon"
+  ],
+  "packages": [
+    "niri",
+    "quickshell",
+    "xwayland-satellite",
+    "polkit",
+    "foot",
+    "xdg-terminal-exec",
+    "xdg-utils",
+    "libnotify",
+    "wl-clipboard",
+    "wtype",
+    "cliphist",
+    "grim",
+    "slurp",
+    "gpu-screen-recorder",
+    "wlsunset",
+    "brightnessctl",
+    "desktop-file-utils",
+    "fontconfig",
+    "pipewire",
+    "pipewire-pulse",
+    "wireplumber",
+    "networkmanager",
+    "bluez",
+    "bluez-utils",
+    "upower",
+    "power-profiles-daemon",
+    "ttf-jetbrains-mono-nerd",
+    "noto-fonts-emoji",
+    "curl",
+    "jq",
+    "procps-ng",
+    "util-linux",
+    "dbus",
+    "systemd",
+    "glib2",
+    "xdg-desktop-portal-gnome",
+    "tailscale",
+    "ufw",
+    "snapper",
+    "pacman-contrib",
+    "fprintd",
+    "pam-u2f",
+    "libfido2",
+    "neovim",
+    "starship",
+    "zoxide",
+    "eza",
+    "bat",
+    "tmux",
+    "btop",
+    "fzf"
+  ],
+  "custom_commands": [
+    "mkdir -p /etc/NetworkManager/conf.d\nprintf '%s' 'IyBNZXJjdXJ5OiBOZXR3b3JrTWFuYWdlciBETlMsIHRoZSBzYW1lIHNlcnZlcnMgdGhpcyBtYWNoaW5lIHVzZXMgKENsb3VkZmxhcmUsIElQdjQgYW5kIElQdjYpLgojIGFyY2hpbnN0YWxsL21ha2UtY29uZmlnLnNoIHdyaXRlcyB0aGlzIGZpbGUgaW50byB0aGUgaW5zdGFsbGVkIHN5c3RlbSB0aHJvdWdoIGN1c3RvbV9jb21tYW5kcy4KW2dsb2JhbC1kbnNdCgpbZ2xvYmFsLWRucy1kb21haW4tKl0Kc2VydmVycz0xLjEuMS4xLDEuMC4wLjEsMjYwNjo0NzAwOjQ3MDA6OjExMTEsMjYwNjo0NzAwOjQ3MDA6OjEwMDEK' | base64 -d > /etc/NetworkManager/conf.d/20-mercury-dns.conf\nchmod 644 /etc/NetworkManager/conf.d/20-mercury-dns.conf",
+    "mkdir -p /etc/NetworkManager/conf.d\nprintf '%s' 'IyBNZXJjdXJ5OiBXaS1GaSBwb3dlciBzYXZlIG9mZi4gUG93ZXIgc2F2ZSBhZGRzIDIwLTMwMCBtcyBsYXRlbmN5IHNwaWtlcyBvbiBhbiBpZGxlIGxpbmssIGFuZCBzb21lCiMgSW50ZWwgZmlybXdhcmUgKEJFMjAwL0JFMjExKSBkcm9wcyB0aGUgbGluayB3aGVuIGl0IG5hcHMuIFRoaXMgbWFjaGluZSBrZWVwcyBpdCBvZmYuCiMgYXJjaGluc3RhbGwvbWFrZS1jb25maWcuc2ggd3JpdGVzIHRoaXMgZmlsZSBpbnRvIHRoZSBpbnN0YWxsZWQgc3lzdGVtIHRocm91Z2ggY3VzdG9tX2NvbW1hbmRzLgpbY29ubmVjdGlvbl0Kd2lmaS5wb3dlcnNhdmUgPSAyCg==' | base64 -d > /etc/NetworkManager/conf.d/mercury-wifi-powersave.conf\nchmod 644 /etc/NetworkManager/conf.d/mercury-wifi-powersave.conf"
+  ]
+}

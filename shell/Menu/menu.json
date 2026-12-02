@@ -1,0 +1,644 @@
+// Menu tree for the Mercury menu (Menu/Menu.qml). Ported from Omarchy's
+// default/omarchy/omarchy-menu.jsonc, limited to the areas Mercury ships.
+// JSONC: // and /* */ comments and trailing commas are allowed.
+//
+// IDs are object keys. Dotted IDs define the hierarchy: `setup.default.browser`
+// sits under `setup.default`, which sits under `setup`. A node with no action,
+// mode, provider or list is a submenu.
+//
+// Fields:
+//   label      text shown in the row (required)
+//   icon       Nerd Font glyph
+//   action     argv list run when chosen. Never a shell string.
+//   list       argv list whose stdout gives the choices, one per line. A line
+//              may be "label<TAB>value"; the value is what gets applied.
+//   apply      argv list run with the chosen value appended. Used with `list`.
+//   mode       internal view: "keybindings" reads the niri config.
+//   provider   internal view: "apps" lists desktop applications.
+//   terminal   true runs the command in a terminal window (sudo prompts, output).
+{
+  "apps": {
+    "icon": "󰀻",
+    "label": "Apps",
+    "provider": "apps"
+  },
+  "appearance": {
+    "icon": "󰏘",
+    "label": "Appearance"
+  },
+  "appearance.theme": {
+    "icon": "󰸌",
+    "label": "Theme",
+    "list": [
+      "mercury-theme-list"
+    ],
+    "apply": [
+      "mercury-theme-set"
+    ]
+  },
+  "appearance.background": {
+    "icon": "",
+    "label": "Background"
+  },
+  "appearance.background.next": {
+    "icon": "",
+    "label": "Next",
+    "action": [
+      "mercury-background-next"
+    ]
+  },
+  "appearance.background.choose": {
+    "icon": "",
+    "label": "Choose",
+    "list": [
+      "mercury-background-list"
+    ],
+    "apply": [
+      "mercury-background-set"
+    ]
+  },
+  "appearance.font": {
+    "icon": "",
+    "label": "Font",
+    "list": [
+      "mercury-font-list"
+    ],
+    "apply": [
+      "mercury-font-set"
+    ]
+  },
+  "appearance.icons": {
+    "icon": "󰠱",
+    "label": "Icons",
+    "list": [
+      "mercury-icons-list"
+    ],
+    "apply": [
+      "mercury-icons-set"
+    ]
+  },
+  "trigger": {
+    "icon": "󱓞",
+    "label": "Trigger"
+  },
+  "trigger.toggle": {
+    "icon": "󰔎",
+    "label": "Toggles",
+    "action": [
+      "qs",
+      "-c",
+      "mercury",
+      "ipc",
+      "call",
+      "toggles",
+      "toggle"
+    ]
+  },
+  "trigger.capture": {
+    "icon": "",
+    "label": "Capture"
+  },
+  "trigger.capture.screenshot": {
+    "icon": "",
+    "label": "Screenshot"
+  },
+  "trigger.capture.screenshot.screen": {
+    "icon": "",
+    "label": "Screen",
+    "action": [
+      "qs",
+      "-c",
+      "mercury",
+      "ipc",
+      "call",
+      "capture",
+      "screenshot",
+      "screen"
+    ]
+  },
+  "trigger.capture.screenshot.window": {
+    "icon": "",
+    "label": "Window",
+    "action": [
+      "qs",
+      "-c",
+      "mercury",
+      "ipc",
+      "call",
+      "capture",
+      "screenshot",
+      "window"
+    ]
+  },
+  "trigger.capture.screenshot.region": {
+    "icon": "",
+    "label": "Region",
+    "action": [
+      "qs",
+      "-c",
+      "mercury",
+      "ipc",
+      "call",
+      "capture",
+      "screenshot",
+      "region"
+    ]
+  },
+  "trigger.capture.record": {
+    "icon": "",
+    "label": "Screenrecord",
+    "action": [
+      "qs",
+      "-c",
+      "mercury",
+      "ipc",
+      "call",
+      "capture",
+      "record"
+    ]
+  },
+  "learn": {
+    "icon": "󰧑",
+    "label": "Learn"
+  },
+  "learn.keybindings": {
+    "icon": "",
+    "label": "Keybindings",
+    "mode": "keybindings"
+  },
+  "setup": {
+    "icon": "",
+    "label": "Setup"
+  },
+  "setup.default": {
+    "icon": "",
+    "label": "Default Apps"
+  },
+  "setup.default.browser": {
+    "icon": "",
+    "label": "Browser"
+  },
+  "setup.default.browser.chromium": {
+    "icon": "",
+    "label": "Chromium",
+    "action": [
+      "mercury-default-app-browser",
+      "chromium"
+    ]
+  },
+  "setup.default.browser.chrome": {
+    "icon": "󰊯",
+    "label": "Chrome",
+    "action": [
+      "mercury-default-app-browser",
+      "chrome"
+    ]
+  },
+  "setup.default.browser.brave": {
+    "icon": "󰖟",
+    "label": "Brave",
+    "action": [
+      "mercury-default-app-browser",
+      "brave"
+    ]
+  },
+  "setup.default.browser.brave-origin": {
+    "icon": "󰖟",
+    "label": "Brave Origin",
+    "action": [
+      "mercury-default-app-browser",
+      "brave-origin"
+    ]
+  },
+  "setup.default.browser.edge": {
+    "icon": "󰇩",
+    "label": "Edge",
+    "action": [
+      "mercury-default-app-browser",
+      "edge"
+    ]
+  },
+  "setup.default.browser.firefox": {
+    "icon": "",
+    "label": "Firefox",
+    "action": [
+      "mercury-default-app-browser",
+      "firefox"
+    ]
+  },
+  "setup.default.browser.zen": {
+    "icon": "󰖟",
+    "label": "Zen",
+    "action": [
+      "mercury-default-app-browser",
+      "zen"
+    ]
+  },
+  "setup.default.browser.ladybird": {
+    "icon": "",
+    "label": "Ladybird",
+    "action": [
+      "mercury-default-app-browser",
+      "ladybird"
+    ]
+  },
+  "setup.default.terminal": {
+    "icon": "",
+    "label": "Terminal"
+  },
+  "setup.default.terminal.foot": {
+    "icon": "",
+    "label": "Foot",
+    "action": [
+      "mercury-default-app-terminal",
+      "foot"
+    ]
+  },
+  "setup.default.terminal.alacritty": {
+    "icon": "",
+    "label": "Alacritty",
+    "action": [
+      "mercury-default-app-terminal",
+      "alacritty"
+    ]
+  },
+  "setup.default.terminal.ghostty": {
+    "icon": "",
+    "label": "Ghostty",
+    "action": [
+      "mercury-default-app-terminal",
+      "ghostty"
+    ]
+  },
+  "setup.default.terminal.kitty": {
+    "icon": "",
+    "label": "Kitty",
+    "action": [
+      "mercury-default-app-terminal",
+      "kitty"
+    ]
+  },
+  "setup.default.editor": {
+    "icon": "",
+    "label": "Editor"
+  },
+  "setup.default.editor.nvim": {
+    "icon": "",
+    "label": "Neovim",
+    "action": [
+      "mercury-default-app-editor",
+      "nvim"
+    ]
+  },
+  "setup.default.editor.vim": {
+    "icon": "",
+    "label": "Vim",
+    "action": [
+      "mercury-default-app-editor",
+      "vim"
+    ]
+  },
+  "setup.default.editor.helix": {
+    "icon": "",
+    "label": "Helix",
+    "action": [
+      "mercury-default-app-editor",
+      "helix"
+    ]
+  },
+  "setup.default.editor.code": {
+    "icon": "",
+    "label": "VSCode",
+    "action": [
+      "mercury-default-app-editor",
+      "code"
+    ]
+  },
+  "setup.default.editor.zed": {
+    "icon": "",
+    "label": "Zed",
+    "action": [
+      "mercury-default-app-editor",
+      "zed"
+    ]
+  },
+  "setup.default.editor.cursor": {
+    "icon": "",
+    "label": "Cursor",
+    "action": [
+      "mercury-default-app-editor",
+      "cursor"
+    ]
+  },
+  "setup.default.editor.subl": {
+    "icon": "",
+    "label": "Sublime Text",
+    "action": [
+      "mercury-default-app-editor",
+      "subl"
+    ]
+  },
+  "setup.network": {
+    "icon": "󰛳",
+    "label": "Network"
+  },
+  "setup.network.dns": {
+    "icon": "󰇖",
+    "label": "DNS"
+  },
+  "setup.network.dns.dhcp": {
+    "icon": "󰩟",
+    "label": "DHCP",
+    "action": [
+      "mercury-network-dns",
+      "set",
+      "DHCP"
+    ],
+    "terminal": true
+  },
+  "setup.network.dns.cloudflare": {
+    "icon": "󰅟",
+    "label": "Cloudflare",
+    "action": [
+      "mercury-network-dns",
+      "set",
+      "Cloudflare"
+    ],
+    "terminal": true
+  },
+  "setup.network.dns.google": {
+    "icon": "󰊭",
+    "label": "Google",
+    "action": [
+      "mercury-network-dns",
+      "set",
+      "Google"
+    ],
+    "terminal": true
+  },
+  "setup.network.band": {
+    "icon": "󰛳",
+    "label": "Wi-Fi Band"
+  },
+  "setup.network.band.auto": {
+    "icon": "󰛳",
+    "label": "Auto",
+    "action": [
+      "mercury-network-band",
+      "auto"
+    ]
+  },
+  "setup.network.band.2g": {
+    "icon": "󰛳",
+    "label": "2.4 GHz",
+    "action": [
+      "mercury-network-band",
+      "2.4"
+    ]
+  },
+  "setup.network.band.5g": {
+    "icon": "󰛳",
+    "label": "5 GHz",
+    "action": [
+      "mercury-network-band",
+      "5"
+    ]
+  },
+  "setup.network.band.6g": {
+    "icon": "󰛳",
+    "label": "6 GHz",
+    "action": [
+      "mercury-network-band",
+      "6"
+    ]
+  },
+  "setup.network.firewall": {
+    "icon": "󰛳",
+    "label": "Firewall"
+  },
+  "setup.network.firewall.status": {
+    "icon": "󰛳",
+    "label": "Status",
+    "action": [
+      "mercury-network-firewall",
+      "status"
+    ],
+    "terminal": true
+  },
+  "setup.network.firewall.setup": {
+    "icon": "󰛳",
+    "label": "Set Up",
+    "action": [
+      "mercury-network-firewall",
+      "setup"
+    ],
+    "terminal": true
+  },
+  "setup.network.speedtest": {
+    "icon": "󰓅",
+    "label": "Speed Test"
+  },
+  "setup.network.speedtest.down": {
+    "icon": "󰓅",
+    "label": "Download",
+    "action": [
+      "mercury-network-speedtest",
+      "down"
+    ],
+    "terminal": true
+  },
+  "setup.network.speedtest.up": {
+    "icon": "󰓅",
+    "label": "Upload",
+    "action": [
+      "mercury-network-speedtest",
+      "up"
+    ],
+    "terminal": true
+  },
+  "setup.security": {
+    "icon": "",
+    "label": "Security"
+  },
+  "setup.security.fingerprint": {
+    "icon": "󰈷",
+    "label": "Fingerprint",
+    "action": [
+      "mercury-security-fingerprint",
+      "setup"
+    ],
+    "terminal": true
+  },
+  "setup.security.fido2": {
+    "icon": "",
+    "label": "FIDO2",
+    "action": [
+      "mercury-security-fido2",
+      "setup"
+    ],
+    "terminal": true
+  },
+  "setup.security.ssh-agent": {
+    "icon": "󰣀",
+    "label": "SSH Agent"
+  },
+  "setup.security.ssh-agent.enable": {
+    "icon": "󰣀",
+    "label": "Enable",
+    "action": [
+      "mercury-security-ssh-agent",
+      "enable"
+    ],
+    "terminal": true
+  },
+  "setup.security.ssh-agent.disable": {
+    "icon": "󰣀",
+    "label": "Disable",
+    "action": [
+      "mercury-security-ssh-agent",
+      "disable"
+    ],
+    "terminal": true
+  },
+  "setup.security.sudo": {
+    "icon": "󰟵",
+    "label": "Passwordless Sudo"
+  },
+  "setup.security.sudo.on": {
+    "icon": "󰟵",
+    "label": "On for 60 Minutes",
+    "action": [
+      "mercury-security-sudo",
+      "on",
+      "60"
+    ],
+    "terminal": true
+  },
+  "setup.security.sudo.off": {
+    "icon": "󰟵",
+    "label": "Off",
+    "action": [
+      "mercury-security-sudo",
+      "off"
+    ],
+    "terminal": true
+  },
+  "setup.dotfiles": {
+    "icon": "",
+    "label": "Dotfiles"
+  },
+  "setup.dotfiles.list": {
+    "icon": "",
+    "label": "List",
+    "action": [
+      "mercury-dotfiles-list"
+    ],
+    "terminal": true
+  },
+  "setup.dotfiles.install": {
+    "icon": "",
+    "label": "Install",
+    "action": [
+      "mercury-dotfiles-install"
+    ],
+    "terminal": true
+  },
+  "update": {
+    "icon": "",
+    "label": "Update"
+  },
+  "update.check": {
+    "icon": "",
+    "label": "Check",
+    "action": [
+      "mercury-update-check"
+    ],
+    "terminal": true
+  },
+  "update.run": {
+    "icon": "",
+    "label": "Update System",
+    "action": [
+      "mercury-update-run"
+    ],
+    "terminal": true
+  },
+  "snapshots": {
+    "icon": "󰁯",
+    "label": "Snapshots"
+  },
+  "snapshots.create": {
+    "icon": "󰁯",
+    "label": "Create",
+    "action": [
+      "mercury-snapshot-create"
+    ],
+    "terminal": true
+  },
+  "snapshots.list": {
+    "icon": "󰁯",
+    "label": "List",
+    "action": [
+      "mercury-snapshot-list"
+    ],
+    "terminal": true
+  },
+  "snapshots.restore": {
+    "icon": "󰦛",
+    "label": "Restore",
+    "action": [
+      "mercury-snapshot-restore"
+    ],
+    "terminal": true
+  },
+  "power": {
+    "icon": "",
+    "label": "Power"
+  },
+  "power.profile": {
+    "icon": "󰒲",
+    "label": "Profile"
+  },
+  "power.profile.power-saver": {
+    "icon": "󰒲",
+    "label": "Power Saver",
+    "action": [
+      "sh",
+      "-c",
+      "mercury-power-profile set ac \"$1\" && mercury-power-profile set battery \"$1\" && mercury-power-profile apply",
+      "sh",
+      "power-saver"
+    ]
+  },
+  "power.profile.balanced": {
+    "icon": "󰒲",
+    "label": "Balanced",
+    "action": [
+      "sh",
+      "-c",
+      "mercury-power-profile set ac \"$1\" && mercury-power-profile set battery \"$1\" && mercury-power-profile apply",
+      "sh",
+      "balanced"
+    ]
+  },
+  "power.profile.performance": {
+    "icon": "󰒲",
+    "label": "Performance",
+    "action": [
+      "sh",
+      "-c",
+      "mercury-power-profile set ac \"$1\" && mercury-power-profile set battery \"$1\" && mercury-power-profile apply",
+      "sh",
+      "performance"
+    ]
+  },
+  "power.sleep": {
+    "icon": "󰒲",
+    "label": "Sleep Status",
+    "action": [
+      "mercury-power-sleep",
+      "status"
+    ],
+    "terminal": true
+  }
+}

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# List pending system package updates without changing anything. Ported from omarchy-update-available,
+# which reads Omarchy's checkout and first-update state; this only asks pacman's sync databases.
+# Usage: mercury-update-check [--count]
+# Exit: 0 updates pending, 1 up to date, 2 usage or checkupdates missing.
+set -euo pipefail
+
+if (( $# > 1 )) || { (( $# == 1 )) && [[ $1 != --count ]]; }; then
+  echo "Usage: mercury-update-check [--count]" >&2
+  exit 2
+fi
+
+if ! command -v checkupdates >/dev/null 2>&1; then
+  echo "checkupdates is missing. Install it: sudo pacman -S pacman-contrib" >&2
+  exit 2
+fi
+
+# checkupdates works on a private copy of the sync databases, so it needs no root.
+# It exits non-zero when nothing is pending, which is not an error here.
+mapfile -t pending < <(checkupdates --nocolor 2>/dev/null || true)
+
+if (( ${#pending[@]} == 0 )); then
+  echo "System is up to date"
+  exit 1
+fi
+
+if [[ ${1:-} == --count ]]; then
+  echo "${#pending[@]}"
+  exit 0
+fi
+
+printf '%s\n' "${pending[@]}"

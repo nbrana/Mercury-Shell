@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Passwordless sudo through a sudoers drop-in, for a set time or until removed. Port of Omarchy's
+# passwordless sudo, reduced to one drop-in per user. Turning it on or off needs root, so this prints
+# the commands for you to run. Anything running as you gets root without a prompt while it is on.
+# Usage: mercury-security-sudo [status | on [minutes] | off]
+#   on          no time limit (remove it with "off")
+#   on 60       expires after 60 minutes (1 to 1440), using sudoers NOTAFTER
+set -euo pipefail
+USER=${USER:-$(id -un)}
+
+usage() {
+  echo "Usage: mercury-security-sudo [status | on [minutes] | off]" >&2
+  exit 2
+}
+
+# The user name goes into a printed command, so accept only names that are valid as Unix accounts.
+check_user() {
+  if [[ ! $USER =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+    echo "Refusing: \$USER is not a plain account name: $USER" >&2
+    exit 1
+  fi
+}
+
+dropin() {
+  printf '/etc/sudoers.d/90-mercury-nopasswd-%s' "$USER"
+}
+
+status() {
+  echo "Drop-in:  $(dropin)"
+  echo "Read it with root: sudo -l   (look for NOPASSWD)"
+  echo "A drop-in is only readable by root, so this script cannot check it without sudo."
+}
+
+on() {
+  local minutes=${1:-} line notafter=""
+  check_user
+  if [[ -n $minutes ]]; then
+    if [[ ! $minutes =~ ^[0-9]+$ ]] || (( minutes < 1 || minutes > 1440 )); then
+      echo "Minutes must be a number from 1 to 1440." >&2
+      exit 2
+    fi
+    notafter=$(date -u -d "+$minutes minutes" +%Y%m%d%H%M%S)Z
+    line="$USER ALL=(ALL) NOTAFTER=$notafter NOPASSWD: ALL"
+  else
+    line="$USER ALL=(ALL) NOPASSWD: ALL"
+  fi
+
+  echo "Run these yourself (they need root):"
+  echo "  printf '%s\\n' '$line' | sudo tee $(dropin) >/dev/null"
+  echo "  sudo chmod 0440 $(dropin)"
+  echo "  sudo visudo -cf $(dropin)"
+  if [[ -n $notafter ]]; then
+    echo "It stops working on its own at $notafter (UTC). Remove the file afterwards with: mercury-security-sudo off"
+  else
+    echo "This stays on after a reboot until you remove it with: mercury-security-sudo off"
+  fi
+}
+
+off() {
+  check_user
+  echo "To turn passwordless sudo off, run this yourself (it needs root):"
+  echo "  sudo rm -f $(dropin)"
+}
+
+case "${1:-status}" in
+  status) status ;;
+  on) (( $# <= 2 )) || usage; on "${2:-}" ;;
+  off) off ;;
+  *) usage ;;
+esac

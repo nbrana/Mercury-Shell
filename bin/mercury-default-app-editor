@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# Show or set the default text editor: $EDITOR, the text-file handler in ~/.config/mimeapps.list,
+# and the state the shell reads. Port of omarchy-default-editor. Mercury's default is nvim.
+# Usage: mercury-default-app-editor [--dry-run] [list | current | <nvim|vim|helix|code|zed|cursor|subl>]
+set -euo pipefail
+
+EDITORS=(nvim vim helix code zed cursor subl)
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/mercury/defaults"
+handler="mercury-editor.desktop"
+applications="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+# Text types the handler takes. Apps look these up in mimeapps.list.
+text_types=(text/plain text/markdown text/x-log application/x-shellscript application/json)
+
+usage() {
+  echo "Usage: mercury-default-app-editor [--dry-run] [list | current | <$(IFS='|'; echo "${EDITORS[*]}")>]" >&2
+  exit 2
+}
+
+# Command, kind (terminal or gui), Arch package, source (repo or aur) and label for one editor.
+editor_info() {
+  case "$1" in
+    nvim) echo "nvim terminal neovim repo Neovim" ;;
+    vim) echo "vim terminal vim repo Vim" ;;
+    helix) echo "hx terminal helix repo Helix" ;;
+    code) echo "code gui visual-studio-code-bin aur VS-Code" ;;
+    zed) echo "zeditor gui zed repo Zed" ;;
+    cursor) echo "cursor gui cursor-bin aur Cursor" ;;
+    subl) echo "subl gui sublime-text-4 aur Sublime-Text" ;;
+    *) return 1 ;;
+  esac
+}
+
+load_editor() {
+  local info
+  info=$(editor_info "$1") || usage
+  read -r ED_CMD ED_KIND ED_PKG ED_SOURCE ED_LABEL <<<"$info"
+}
+
+current_name() {
+  local name=nvim
+  if [[ -r $state_dir/editor ]]; then
+    read -r name <"$state_dir/editor" || true
+  fi
+  echo "${name:-nvim}"
+}
+
+list_editors() {
+  local current name mark state
+  current=$(current_name)
+  for name in "${EDITORS[@]}"; do
+    load_editor "$name"
+    mark=" "
+    [[ $name == "$current" ]] && mark="*"
+    state="missing"
+    command -v "$ED_CMD" >/dev/null 2>&1 && state="installed"
+    printf '%s %-8s %-10s %s (%s, package: %s, %s)\n' "$mark" "$name" "$state" "$ED_LABEL" "$ED_KIND" "$ED_PKG" "$ED_SOURCE"
+  done
+}
+
+# Desktop entry that opens text files in the chosen editor.
+write_handler() {
+  local exec_line
+  if [[ $ED_KIND == terminal ]]; then
+    exec_line="xdg-terminal-exec -- $ED_CMD %F"
+  else
+    exec_line="$ED_CMD %F"
+  fi
+
+  mkdir -p "$applications"
+  {
+    echo "[Desktop Entry]"
+    echo "Type=Application"
+    echo "Name=Text editor (Mercury)"
+    echo "Comment=Opens text files in the editor chosen with mercury-default-app-editor"
+    echo "Exec=$exec_line"
+    echo "Terminal=false"
+    echo "NoDisplay=true"
+    echo "MimeType=$(printf '%s;' "${text_types[@]}")"
+  } >"$applications/$handler.tmp"
+  mv -f "$applications/$handler.tmp" "$applications/$handler"
+
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$applications" 2>/dev/null || true
+  fi
+}
+
+set_editor() {
+  load_editor "$1"
+
+  if ! command -v "$ED_CMD" >/dev/null 2>&1; then
+    echo "$ED_LABEL is not installed. Install it first, then run this again:" >&2
+    if [[ $ED_SOURCE == aur ]]; then
+      echo "  $ED_PKG (AUR: use your AUR helper)" >&2
+    else
+      echo "  sudo pacman -S $ED_PKG" >&2
+    fi
+    exit 1
+  fi
+  if [[ $ED_KIND == terminal ]] && ! command -v xdg-terminal-exec >/dev/null 2>&1; then
+    echo "xdg-terminal-exec is needed to open terminal editors: sudo pacman -S xdg-terminal-exec" >&2
+    exit 1
+  fi
+
+  if (( dry_run )); then
+    echo "would write $state_dir/editor = $1, $applications/$handler (Exec: $ED_CMD)"
+    echo "would run: xdg-mime default $handler ${text_types[*]}"
+    exit 0
+  fi
+
+  mkdir -p "$state_dir"
+  printf '%s\n' "$1" >"$state_dir/editor"
+  printf '%s\n' "$ED_CMD" >"$state_dir/editor-command"
+
+  write_handler
+  mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}"
+  xdg-mime default "$handler" "${text_types[@]}"
+
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send "Default editor set to $ED_LABEL" 2>/dev/null || true
+  fi
+  echo "Default editor set to $ED_LABEL"
+}
+
+dry_run=0
+if [[ ${1:-} == "--dry-run" ]]; then
+  dry_run=1
+  shift
+fi
+
+(( $# <= 1 )) || usage
+
+case "${1:-current}" in
+  current) current_name ;;
+  list) list_editors ;;
+  -h | --help) usage ;;
+  *)
+    editor_info "$1" >/dev/null || usage
+    set_editor "$1"
+    ;;
+esac

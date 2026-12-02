@@ -1,0 +1,16 @@
+module qs.Services
+singleton Niri 1.0 Niri.qml
+singleton Audio 1.0 Audio.qml
+singleton Network 1.0 Network.qml
+singleton Bluetooth 1.0 Bluetooth.qml
+singleton Power 1.0 Power.qml
+singleton Sysmon 1.0 Sysmon.qml
+singleton Tailscale 1.0 Tailscale.qml
+singleton Weather 1.0 Weather.qml
+singleton Notifier 1.0 Notifier.qml
+singleton ClipHistory 1.0 ClipHistory.qml
+singleton ReminderStore 1.0 ReminderStore.qml
+singleton Apps 1.0 Apps.qml
+singleton NightLight 1.0 NightLight.qml
+singleton StayAwake 1.0 StayAwake.qml
+singleton Recording 1.0 Recording.qml

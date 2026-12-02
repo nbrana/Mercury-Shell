@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Show or pin the Wi-Fi band of the active connection. Wraps omarchy-network-band (NetworkManager,
+# no root needed; it has no Hyprland or shell calls).
+# Usage: mercury-network-band [status | auto | 2.4 | 5 | 6]
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-network-band [status | auto | 2.4 | 5 | 6]" >&2
+  exit 2
+}
+
+if ! command -v omarchy-network-band >/dev/null 2>&1; then
+  echo "omarchy-network-band is missing (it comes with Omarchy's omarchy package)." >&2
+  exit 1
+fi
+
+case "${1:-status}" in
+  status)
+    (( $# <= 1 )) || usage
+    omarchy-network-band
+    ;;
+  auto | 2.4 | 5 | 6)
+    (( $# == 1 )) || usage
+    omarchy-network-band "$1"
+    ;;
+  *) usage ;;
+esac

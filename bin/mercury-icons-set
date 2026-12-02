@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+
+# Sets the GTK icon theme through gsettings and records it in ~/.config/mercury/theme/icons.
+# The name must be one mercury-icons-list prints. Usage: mercury-icons-set <icon-theme>
+set -euo pipefail
+export LC_ALL=C
+
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+BIN_DIR=$(dirname -- "$SELF")
+STATE="$HOME/.config/mercury/theme"
+NAME_RE='^[A-Za-z0-9][A-Za-z0-9._+-]*$'
+
+name=${1:-}
+if [[ -z $name ]]; then
+  echo "Usage: mercury-icons-set <icon-theme>" >&2
+  exit 1
+fi
+if [[ ! $name =~ $NAME_RE ]]; then
+  echo "Invalid icon theme name: $name" >&2
+  exit 1
+fi
+
+installed=$("$BIN_DIR/mercury-icons-list")
+if ! grep -Fxq -- "$name" <<<"$installed"; then
+  echo "Icon theme '$name' is not installed" >&2
+  exit 1
+fi
+
+mkdir -p -- "$STATE"
+printf '%s\n' "$name" >"$STATE/icons"
+
+# gsettings needs the user's session bus. Without it the choice is recorded but not applied.
+if command -v gsettings >/dev/null 2>&1 && [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]]; then
+  gsettings set org.gnome.desktop.interface icon-theme "$name" || echo "Could not set the GTK icon theme" >&2
+else
+  echo "No desktop session: GTK icon theme recorded but not applied" >&2
+fi

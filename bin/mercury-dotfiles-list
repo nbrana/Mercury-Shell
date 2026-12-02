@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# List the files in dotfiles/, where each one goes in your home, and whether that copy matches.
+# Read-only. Usage: mercury-dotfiles-list
+set -euo pipefail
+
+if (( $# != 0 )); then
+  echo "Usage: mercury-dotfiles-list" >&2
+  exit 2
+fi
+
+repo=$(cd "$(dirname "$(readlink -f "$0")")/../dotfiles" && pwd)
+
+target_for() {
+  case "$1" in
+    bashrc) printf '%s\n' "$HOME/.bashrc" ;;
+    config/*) printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/${1#config/}" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Says how the home copy compares with the repo file.
+state_of() {
+  local src=$1 dst=$2
+  if [[ -L $dst ]]; then
+    if [[ $(readlink -f "$dst") == "$src" ]]; then
+      echo "linked to repo"
+    else
+      echo "symlink to elsewhere"
+    fi
+  elif [[ -f $dst ]]; then
+    if cmp -s "$src" "$dst"; then
+      echo "same"
+    else
+      echo "differs"
+    fi
+  elif [[ -e $dst ]]; then
+    echo "not a file"
+  else
+    echo "missing"
+  fi
+}
+
+while IFS= read -r -d '' file; do
+  rel=${file#"$repo"/}
+  if ! dst=$(target_for "$rel"); then
+    printf '%-40s %s\n' "$rel" "no install rule"
+    continue
+  fi
+  printf '%-40s -> %-45s %s\n' "$rel" "$dst" "$(state_of "$file" "$dst")"
+done < <(find "$repo" -type f -print0 | sort -z)

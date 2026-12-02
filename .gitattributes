@@ -1,0 +1,2 @@
+# Wallpapers are large binaries: keep them in Git LFS, not in git history.
+themes/*/backgrounds/** filter=lfs diff=lfs merge=lfs -text

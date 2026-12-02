@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# List root snapshots (snapper). Snapshots on Limine are picked from its boot menu. Mercury does not port that menu.
+# Usage: mercury-snapshot-list
+set -euo pipefail
+
+if (( $# != 0 )); then
+  echo "Usage: mercury-snapshot-list" >&2
+  exit 2
+fi
+
+if ! command -v snapper >/dev/null 2>&1; then
+  echo "snapper is missing. Install it: sudo pacman -S snapper" >&2
+  exit 1
+fi
+
+if command -v limine-entry-tool >/dev/null 2>&1; then
+  echo "Boot loader: Limine (pick a snapshot from its menu at boot; press a key at the splash)"
+fi
+
+# snapper needs root to read the root config.
+sudo snapper -c root list

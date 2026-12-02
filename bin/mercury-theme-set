@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+
+# Applies a theme: reads colors.toml from ~/.config/mercury/themes/<name>/ (which wins)
+# or themes/<name>/, then writes under ~/.config/mercury/theme/:
+#   colors.json  the shell palette (keys of shell/Commons/Theme.qml), plus fontFamily and
+#                iconFamily once a font is set
+#   niri.kdl     focus ring and border colours, for niri's config to include
+#   ghostty.conf, foot.ini, alacritty.toml, kitty.conf, tmux.conf, btop.theme
+#                only for the programs installed (tmux is applied to a running server)
+#   background   the theme's first still, when the theme changes
+#   name         the theme's name
+# Templates are in themes/templates/. Usage: mercury-theme-set <theme-name>
+set -euo pipefail
+export LC_ALL=C
+
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+BIN_DIR=$(dirname -- "$SELF")
+ROOT=$(dirname -- "$BIN_DIR")
+REPO_THEMES="$ROOT/themes"
+TEMPLATES="$REPO_THEMES/templates"
+USER_THEMES="$HOME/.config/mercury/themes"
+STATE="$HOME/.config/mercury/theme"
+DEFAULT_FONT="JetBrainsMono Nerd Font"
+NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+FONT_RE='^[A-Za-z0-9][A-Za-z0-9 ._+-]*$'
+HEX_RE='^#[0-9A-Fa-f]{6}$'
+
+if (( $# != 1 )); then
+  echo "Usage: mercury-theme-set <theme-name>" >&2
+  exit 1
+fi
+
+# Names are joined into paths, so they are checked before anything else. "Tokyo Night"
+# is accepted as tokyo-night.
+name=$1
+if [[ ! $name =~ $NAME_RE ]]; then
+  name=$(tr '[:upper:]' '[:lower:]' <<<"$1" | tr ' ' '-')
+fi
+if [[ ! $name =~ $NAME_RE ]]; then
+  echo "Invalid theme name: $1" >&2
+  exit 1
+fi
+
+# A folder with no colors.toml is not a theme, so a user's folder of backgrounds for a
+# repo theme does not hide that theme.
+theme_dir=""
+for base in "$USER_THEMES" "$REPO_THEMES"; do
+  if [[ -f $base/$name/colors.toml ]]; then
+    theme_dir=$base/$name
+    break
+  fi
+done
+if [[ -z $theme_dir ]]; then
+  echo "Theme '$name' does not exist" >&2
+  exit 1
+fi
+
+# Read the name the theme was set to before anything is written.
+previous=$(head -n 1 -- "$STATE/name" 2>/dev/null || true)
+mkdir -p -- "$STATE"
+
+declare -A RAW=() C=() V=()
+
+# Simple key = "value" lines; comments and tables are skipped.
+while IFS=$'\t' read -r key value; do
+  [[ -n $key ]] && RAW[$key]=$value
+done < <(awk '
+  /^[[:space:]]*#/ { next }
+  index($0, "=") == 0 { next }
+  {
+    key = substr($0, 1, index($0, "=") - 1)
+    gsub(/[[:space:]]/, "", key)
+    value = substr($0, index($0, "=") + 1)
+    if (match(value, /"[^"]*"/)) {
+      value = substr(value, RSTART + 1, RLENGTH - 2)
+    } else {
+      sub(/^[[:space:]]+/, "", value)
+      sub(/[[:space:]]+$/, "", value)
+    }
+    print key "\t" value
+  }
+' "$theme_dir/colors.toml")
+
+# Only hex colours are used; C holds them lower-cased.
+for key in "${!RAW[@]}"; do
+  value=${RAW[$key],,}
+  if [[ $value =~ $HEX_RE ]]; then
+    C[$key]=$value
+  fi
+done
+
+# pick <name> <candidate>...: C[name] takes the first candidate that has a colour, unless
+# name already has one.
+pick() {
+  local want=$1 cand
+  shift
+  [[ -n ${C[$want]:-} ]] && return 0
+  for cand in "$@"; do
+    if [[ -n ${C[$cand]:-} ]]; then
+      C[$want]=${C[$cand]}
+      return 0
+    fi
+  done
+  return 0
+}
+
+# mix <hex> <hex> <percent>: MIXED is the first colour moved <percent> toward the second.
+mix() {
+  local a=${1#\#} b=${2#\#} p=$3 i x y v out=""
+  for i in 0 2 4; do
+    x=$((16#${a:i:2}))
+    y=$((16#${b:i:2}))
+    printf -v v '%02x' $(( (x * (100 - p) + y * p + 50) / 100 ))
+    out+=$v
+  done
+  MIXED="#$out"
+}
+
+pick background background
+pick foreground foreground
+pick accent accent blue
+if [[ -z ${C[background]:-} || -z ${C[foreground]:-} || -z ${C[accent]:-} ]]; then
+  echo "Theme '$name' needs background, foreground and accent colours" >&2
+  exit 1
+fi
+
+pick blue blue accent
+pick red red bright_red orange accent
+pick green green bright_green accent
+pick yellow yellow bright_yellow orange accent
+pick cyan cyan bright_cyan blue accent
+pick magenta magenta purple bright_magenta blue accent
+pick lighter_background lighter_background selection background
+pick surface lighter_background
+pick selection selection selection_background lighter_background
+pick selection_background selection_background selection
+pick bright_foreground bright_foreground foreground
+pick selection_foreground selection_foreground bright_foreground
+pick light_foreground light_foreground foreground
+pick muted muted dark_foreground
+if [[ -z ${C[muted]:-} ]]; then
+  mix "${C[foreground]}" "${C[background]}" 50
+  C[muted]=$MIXED
+fi
+pick dark_foreground dark_foreground muted
+pick overlay selection surface
+for base in red green yellow blue cyan magenta; do
+  if [[ -z ${C[bright_$base]:-} ]]; then
+    mix "${C[$base]}" "#ffffff" 20
+    C[bright_$base]=$MIXED
+  fi
+done
+pick border_active active_border_color accent
+pick border_inactive overlay
+
+# The shell's muted text: foreground, a quarter of the way to the background.
+mix "${C[foreground]}" "${C[background]}" 25
+C[shell_muted]=$MIXED
+
+# A font is set by mercury-font-set. Without one, the shell uses its own default.
+font=$DEFAULT_FONT
+font_set=false
+if [[ -f $STATE/font ]]; then
+  candidate=$(head -n 1 -- "$STATE/font")
+  if [[ $candidate =~ $FONT_RE ]]; then
+    font=$candidate
+    font_set=true
+  fi
+fi
+
+# Every template placeholder is a colour name, its _strip form (no #), or font_family.
+for key in "${!C[@]}"; do
+  V[$key]=${C[$key]}
+  V[${key}_strip]=${C[$key]#\#}
+done
+V[font_family]=$font
+
+# render <template> <output>: fills themes/templates/<template> into ~/.config/mercury/theme/<output>.
+render() {
+  local tpl="$TEMPLATES/$1" out="$STATE/$2" content key tmp
+  content=$(<"$tpl")
+  for key in "${!V[@]}"; do
+    content=${content//"{{ $key }}"/${V[$key]}}
+  done
+  if [[ $content == *"{{"* ]]; then
+    echo "Template $1 has a placeholder that theme '$name' does not fill" >&2
+    exit 1
+  fi
+  tmp=$(mktemp -- "$STATE/.$2.XXXXXX")
+  printf '%s\n' "$content" >"$tmp"
+  mv -f -- "$tmp" "$out"
+}
+
+# colors.json is rewritten in place, not replaced, so the shell's FileView keeps watching it.
+{
+  shell_keys=(background surface overlay foreground muted accent urgent warning success)
+  shell_srcs=(background surface overlay foreground shell_muted accent red yellow green)
+  sep=""
+  printf '{\n'
+  for i in "${!shell_keys[@]}"; do
+    printf '%s  "%s": "%s"' "$sep" "${shell_keys[$i]}" "${C[${shell_srcs[$i]}]}"
+    sep=$',\n'
+  done
+  if [[ $font_set == true ]]; then
+    printf ',\n  "fontFamily": "%s",\n  "iconFamily": "%s"' "$font" "$font"
+  fi
+  printf '\n}\n'
+} >"$STATE/colors.json"
+
+render niri.kdl.tpl niri.kdl
+
+if command -v ghostty >/dev/null 2>&1; then
+  render ghostty.conf.tpl ghostty.conf
+  pkill -USR2 -x ghostty >/dev/null 2>&1 || true
+fi
+if command -v foot >/dev/null 2>&1; then
+  render foot.ini.tpl foot.ini
+fi
+if command -v alacritty >/dev/null 2>&1; then
+  render alacritty.toml.tpl alacritty.toml
+fi
+if command -v kitty >/dev/null 2>&1; then
+  render kitty.conf.tpl kitty.conf
+  pkill -USR1 -x kitty >/dev/null 2>&1 || true
+fi
+if command -v btop >/dev/null 2>&1; then
+  render btop.theme.tpl btop.theme
+  pkill -USR2 -x btop >/dev/null 2>&1 || true
+fi
+if command -v tmux >/dev/null 2>&1; then
+  render tmux.conf.tpl tmux.conf
+  # With no server running, tmux.conf is simply read the next time tmux starts.
+  if tmux list-sessions >/dev/null 2>&1; then
+    tmux source-file "$STATE/tmux.conf" >/dev/null 2>&1 || true
+  fi
+fi
+
+# theme_backgrounds <name>: the stills for a theme, from the user's folder and the repo.
+theme_backgrounds() {
+  local dir
+  for dir in "$USER_THEMES/$1/backgrounds" "$REPO_THEMES/$1/backgrounds"; do
+    [[ -d $dir ]] || continue
+    find -L "$dir" -maxdepth 1 -type f \
+      \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.bmp' \) -print
+  done | sort
+}
+
+# A theme change starts from that theme's first still. Re-applying the same theme keeps
+# the background the user chose.
+if [[ $previous != "$name" ]]; then
+  mapfile -t backgrounds < <(theme_backgrounds "$name")
+  if (( ${#backgrounds[@]} > 0 )); then
+    printf '%s\n' "${backgrounds[0]}" >"$STATE/background"
+  fi
+fi
+
+printf '%s\n' "$name" >"$STATE/name"

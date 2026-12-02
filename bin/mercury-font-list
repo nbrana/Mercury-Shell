@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+
+# Prints the monospace font families that mercury-font-set accepts, from fontconfig.
+# Dual-width fonts (spacing 90) count as monospace too, as they do in Omarchy. Icon-only
+# and emoji fonts are left out, and so are names with characters a font name cannot use.
+# Usage: mercury-font-list
+set -euo pipefail
+export LC_ALL=C
+
+{
+  fc-list :spacing=100 -f '%{family[0]}\n'
+  fc-list :spacing=90 -f '%{family[0]}\n'
+} | grep -E '^[A-Za-z0-9][A-Za-z0-9 ._+-]*$' | grep -v -i -E 'emoji|signwriting|omarchy' | sort -u

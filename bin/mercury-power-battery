@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Battery charge limit through UPower (the 80% cap). Port of omarchy-battery-limit without its shell
+# notification. "Charge to 100% once" is not ported: it needs a timer or the shell to re-enable the cap.
+# Usage: mercury-power-battery [status | on | off | toggle]
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-power-battery [status | on | off | toggle]" >&2
+  exit 2
+}
+
+# Reads one UPower device property and prints its value without busctl's type prefix.
+upower_prop() {
+  local path=$1 prop=$2 raw
+  raw=$(busctl get-property org.freedesktop.UPower "$path" org.freedesktop.UPower.Device "$prop" 2>/dev/null) || return 1
+  raw=${raw#* }
+  raw=${raw#\"}
+  raw=${raw%\"}
+  printf '%s\n' "$raw"
+}
+
+# Batteries that support a charge threshold.
+supported_batteries() {
+  local path
+  while IFS= read -r path; do
+    [[ -n $path ]] || continue
+    [[ $(upower_prop "$path" PowerSupply || true) == true ]] || continue
+    [[ $(upower_prop "$path" ChargeThresholdSupported || true) == true ]] || continue
+    printf '%s\n' "$path"
+  done < <(busctl --no-pager tree --list org.freedesktop.UPower 2>/dev/null | grep '/org/freedesktop/UPower/devices/battery_' || true)
+}
+
+# on, off or mixed, across the batteries that support a threshold.
+state() {
+  local -a batteries=()
+  local path enabled on_count=0 total
+  mapfile -t batteries < <(supported_batteries)
+  total=${#batteries[@]}
+  if (( total == 0 )); then
+    echo "unsupported"
+    return 0
+  fi
+  for path in "${batteries[@]}"; do
+    enabled=$(upower_prop "$path" ChargeThresholdEnabled || echo false)
+    if [[ $enabled == true ]]; then
+      on_count=$((on_count + 1))
+    fi
+  done
+  if (( on_count == total )); then
+    echo "on"
+  elif (( on_count > 0 )); then
+    echo "mixed"
+  else
+    echo "off"
+  fi
+}
+
+apply() {
+  local want=$1 path actual
+  local -a batteries=()
+  mapfile -t batteries < <(supported_batteries)
+  if (( ${#batteries[@]} == 0 )); then
+    echo "Battery charge limit is not supported on this machine." >&2
+    exit 1
+  fi
+  for path in "${batteries[@]}"; do
+    busctl call org.freedesktop.UPower "$path" org.freedesktop.UPower.Device EnableChargeThreshold b "$want" >/dev/null
+    actual=$(upower_prop "$path" ChargeThresholdEnabled || echo "")
+    if [[ $actual != "$want" ]]; then
+      echo "UPower did not apply the charge limit on $path (got: ${actual:-unknown})." >&2
+      echo "Check polkit for UPower's charge threshold action." >&2
+      exit 1
+    fi
+  done
+  echo "Charge limit $([[ $want == true ]] && echo on || echo off)."
+}
+
+case "${1:-status}" in
+  status)
+    cur=$(state)
+    echo "Charge limit: $cur"
+    if [[ $cur != unsupported ]]; then
+      mapfile -t batteries < <(supported_batteries)
+      end=$(upower_prop "${batteries[0]}" ChargeEndThreshold || true)
+      if [[ -n $end ]]; then
+        echo "End threshold: $end%"
+      fi
+    fi
+    ;;
+  on) apply true ;;
+  off) apply false ;;
+  toggle)
+    if [[ $(state) == on ]]; then
+      apply false
+    else
+      apply true
+    fi
+    ;;
+  *) usage ;;
+esac

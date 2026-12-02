@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Install the files in dotfiles/ into your home: dotfiles/config/... goes to ~/.config/..., and
+# dotfiles/bashrc goes to ~/.bashrc. A file that would be overwritten is first moved aside to
+# <name>.mercury-backup-<time>. Files already identical are left alone.
+# Usage: mercury-dotfiles-install [--dry-run] [--link]
+#   --dry-run  print what would change and change nothing
+#   --link     symlink to the repo files instead of copying them (edits then change the repo)
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-dotfiles-install [--dry-run] [--link]" >&2
+  exit 2
+}
+
+dry_run=0
+link=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    --link) link=1 ;;
+    *) usage ;;
+  esac
+done
+
+# Works through the ~/.local/bin link as well as from the repo itself.
+repo=$(cd "$(dirname "$(readlink -f "$0")")/../dotfiles" && pwd)
+stamp=$(date +%Y%m%d-%H%M%S)
+
+# Maps a path inside dotfiles/ to its place in the home directory. Prints nothing for an unknown path.
+target_for() {
+  case "$1" in
+    bashrc) printf '%s\n' "$HOME/.bashrc" ;;
+    config/*) printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/${1#config/}" ;;
+    *) return 1 ;;
+  esac
+}
+
+# True when dst already holds what would be installed from src.
+same_as() {
+  local src=$1 dst=$2
+  if (( link )); then
+    [[ -L $dst && $(readlink -f "$dst") == "$src" ]]
+  else
+    [[ ! -L $dst && -f $dst ]] && cmp -s "$src" "$dst"
+  fi
+}
+
+install_one() {
+  local src=$1 dst=$2 rel=$3 backup=""
+
+  if same_as "$src" "$dst"; then
+    echo "unchanged  $dst"
+    return 0
+  fi
+
+  if [[ -d $dst && ! -L $dst ]]; then
+    echo "skipped    $dst is a directory" >&2
+    return 1
+  fi
+
+  if [[ -e $dst || -L $dst ]]; then
+    backup="$dst.mercury-backup-$stamp"
+  fi
+
+  if (( dry_run )); then
+    [[ -n $backup ]] && echo "would move $dst to $backup"
+    echo "would $([[ $link == 1 ]] && echo link || echo copy) $rel -> $dst"
+    return 0
+  fi
+
+  mkdir -p "$(dirname "$dst")"
+  if [[ -n $backup ]]; then
+    mv -- "$dst" "$backup"
+    echo "backup     $backup"
+  fi
+  if (( link )); then
+    ln -s -- "$src" "$dst"
+    echo "linked     $dst"
+  else
+    cp -- "$src" "$dst"
+    echo "copied     $dst"
+  fi
+}
+
+count=0
+failed=0
+while IFS= read -r -d '' file; do
+  rel=${file#"$repo"/}
+  if ! dst=$(target_for "$rel"); then
+    echo "skipped    $rel: no install rule" >&2
+    failed=$((failed + 1))
+    continue
+  fi
+  if install_one "$file" "$dst" "$rel"; then
+    count=$((count + 1))
+  else
+    failed=$((failed + 1))
+  fi
+done < <(find "$repo" -type f -print0 | sort -z)
+
+echo "Done: $count file(s) handled, $failed skipped."
+if (( failed > 0 )); then
+  exit 1
+fi

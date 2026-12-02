@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Show whether suspend and hibernate work here (systemd-logind) and whether a sleep override is set.
+# Turning sleep off or on needs root, so this prints the commands for you to run.
+# Usage: mercury-power-sleep [status | off | on]
+set -euo pipefail
+
+override="/etc/systemd/sleep.conf.d/90-mercury-sleep-disabled.conf"
+omarchy_override="/etc/systemd/sleep.conf.d/omarchy-sleep-disabled.conf"
+
+usage() {
+  echo "Usage: mercury-power-sleep [status | off | on]" >&2
+  exit 2
+}
+
+# logind's CanSuspend or CanHibernate are methods (not properties): yes, no, challenge or na.
+# busctl prints: s "yes"
+logind_can() {
+  local value
+  value=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 \
+    org.freedesktop.login1.Manager "$1" 2>/dev/null || true)
+  value=${value#s \"}
+  value=${value%\"}
+  printf '%s\n' "${value:-unknown}"
+}
+
+status() {
+  echo "Suspend:    $(logind_can CanSuspend)"
+  echo "Hibernate:  $(logind_can CanHibernate)"
+  if [[ -e $override || -e $omarchy_override ]]; then
+    echo "Override:   sleep is disabled by a file in /etc/systemd/sleep.conf.d/"
+    if [[ -e $override ]]; then echo "            $override"; fi
+    if [[ -e $omarchy_override ]]; then echo "            $omarchy_override"; fi
+  else
+    echo "Override:   none"
+  fi
+  if [[ -r /sys/power/state ]]; then
+    echo "Kernel:     $(cat /sys/power/state)"
+  fi
+}
+
+case "${1:-status}" in
+  status)
+    status
+    ;;
+  off)
+    echo "To turn sleep off, run these yourself (they need root):"
+    echo "  sudo mkdir -p /etc/systemd/sleep.conf.d"
+    echo "  printf '[Sleep]\\nAllowSuspend=no\\nAllowHibernation=no\\nAllowHybridSleep=no\\nAllowSuspendThenHibernate=no\\n' | sudo tee $override >/dev/null"
+    ;;
+  on)
+    echo "To turn sleep back on, run this yourself (it needs root):"
+    echo "  sudo rm -f $override $omarchy_override"
+    ;;
+  *)
+    usage
+    ;;
+esac

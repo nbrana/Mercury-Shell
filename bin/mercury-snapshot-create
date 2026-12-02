@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Create a root snapshot now. Wraps omarchy-snapshot create, which is Hyprland-free.
+# Usage: mercury-snapshot-create [--dry-run]
+set -euo pipefail
+
+dry_run=0
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry_run=1 ;;
+  *) echo "Usage: mercury-snapshot-create [--dry-run]" >&2; exit 2 ;;
+esac
+
+if ! command -v omarchy-snapshot >/dev/null 2>&1; then
+  echo "omarchy-snapshot is missing (Omarchy's package). Snapper alone: sudo snapper -c root create -d 'manual'" >&2
+  exit 1
+fi
+
+if (( dry_run )); then
+  echo "would run: omarchy-snapshot create"
+  exit 0
+fi
+
+omarchy-snapshot create

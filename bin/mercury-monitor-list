@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# mercury-monitor-list: list the outputs niri sees. Each row shows the connector name,
+# the identity that outputs.kdl uses (make, model and serial, or the connector when
+# there is no serial), the current mode, the scale and the position.
+# Usage: mercury-monitor-list [--json]   (--json prints niri's raw output data)
+set -euo pipefail
+
+if ! command -v jq >/dev/null 2>&1; then
+  echo "mercury-monitor-list: needs jq" >&2
+  exit 1
+fi
+
+if [[ ${1:-} == --json ]]; then
+  niri msg -j outputs
+  exit 0
+fi
+
+niri msg -j outputs | jq -r '
+  to_entries[] | .key as $name | .value as $o
+  | ($o.current_mode) as $i
+  | (if $i == null then null else $o.modes[$i] end) as $m
+  | [
+      $name,
+      (if $o.serial then "\($o.make) \($o.model) \($o.serial)" else $name end),
+      (if $m then "\($m.width) \($m.height) \($m.refresh_rate)" else "-" end),
+      (if $o.logical then "\($o.logical.scale) \($o.logical.x),\($o.logical.y)" else "off" end)
+    ] | @tsv' |
+  while IFS=$'\t' read -r name ident cur scale_pos; do
+    if [[ $cur != - ]]; then
+      read -r w h r <<<"$cur"
+      cur="${w}x${h}@$(printf '%d.%03d' $((r / 1000)) $((r % 1000)))"
+    fi
+    if [[ $scale_pos == off ]]; then
+      scale="-" pos="-"
+    else
+      read -r scale pos <<<"$scale_pos"
+    fi
+    printf '%-12s %-44s %-22s scale %-6s pos %s\n' "$name" "$ident" "$cur" "$scale" "$pos"
+  done

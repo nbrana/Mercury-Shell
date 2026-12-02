@@ -1,0 +1,52 @@
+# Packages Mercury Shell needs to run. Official Arch repositories only (core, extra, multilib).
+# Omarchy's own repository is not used: anything from it is listed in packages/optional.txt
+# or not at all. Each line is a pacman package name; text after # is a comment.
+
+# Compositor and shell
+niri                    # the Wayland compositor (niri 26.04 or later)
+quickshell              # the shell itself (qs)
+xwayland-satellite      # X11 apps under niri; niri starts it on demand
+polkit                  # authentication agent, served by the shell's Polkit overlay
+
+# Terminal and launching
+foot                    # default terminal (Super+Return)
+xdg-terminal-exec       # opens the default terminal
+xdg-utils               # xdg-mime, xdg-settings: default apps
+
+# Notifications, clipboard, capture
+libnotify               # notify-send
+wl-clipboard            # wl-copy, wl-paste
+wtype                   # types emoji and clipboard text into the focused window
+cliphist                # clipboard history
+grim                    # screenshots
+slurp                   # region selection for screenshots and recordings
+gpu-screen-recorder     # screen recording
+
+# Display and input
+wlsunset                # night light
+brightnessctl           # brightness keys and the OSD
+desktop-file-utils      # update-desktop-database: app list refresh
+fontconfig              # fc-list: font pickers in the menu
+
+# Audio, network, power, bluetooth
+pipewire                # audio server
+pipewire-pulse          # PulseAudio clients
+wireplumber             # wpctl: volume and devices
+networkmanager          # nmcli: Wi-Fi and Ethernet
+bluez                   # bluetooth daemon
+bluez-utils             # bluetoothctl
+upower                  # battery state
+power-profiles-daemon   # powerprofilesctl: power profiles (not omarchy-power-profiles-daemon)
+
+# Fonts
+ttf-jetbrains-mono-nerd # JetBrainsMono Nerd Font, the shell's font
+noto-fonts-emoji        # emoji in the emoji picker
+
+# Tools the shell and menu call
+curl                    # weather
+jq                      # JSON in the monitor and niri helpers
+procps-ng               # pkill
+util-linux              # setpriv, setsid
+dbus                    # dbus-monitor: sleep and lid signals
+systemd                 # systemd-inhibit, busctl, systemctl
+glib2                   # gsettings: GTK settings from the menu

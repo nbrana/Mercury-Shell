@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Restore the root filesystem to the snapshot you booted into (Limine). Wraps omarchy-snapshot restore.
+# Usage: mercury-snapshot-restore [--dry-run] [--yes]
+# /home and ~/.config are not restored. Boot a snapshot from the Limine menu first.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-snapshot-restore [--dry-run] [--yes]" >&2
+  exit 2
+}
+
+dry_run=0
+assume_yes=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    --yes) assume_yes=1 ;;
+    *) usage ;;
+  esac
+done
+
+if ! command -v omarchy-snapshot >/dev/null 2>&1 || ! command -v limine-snapper-restore >/dev/null 2>&1; then
+  echo "Restore needs omarchy-snapshot and limine-snapper-restore (package limine-snapper-sync)." >&2
+  exit 1
+fi
+
+if (( dry_run )); then
+  echo "would run: omarchy-snapshot restore (which runs: sudo limine-snapper-restore)"
+  exit 0
+fi
+
+echo "This makes the snapshot you are booted into the system at the next restart."
+echo "Your home directory and ~/.config are kept. Changes after the snapshot are lost."
+
+if (( ! assume_yes )); then
+  if [[ ! -t 0 ]]; then
+    echo "No terminal to confirm on. Pass --yes to run without asking." >&2
+    exit 1
+  fi
+  read -r -p "Type 'restore' to continue: " answer
+  [[ $answer == restore ]] || { echo "Cancelled."; exit 0; }
+fi
+
+omarchy-snapshot restore

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Show the system DNS provider, or print the command that changes it. Wraps omarchy-dns, which
+# writes NetworkManager and systemd-resolved config as root. Changing DNS needs root, so this prints
+# the command for you to run.
+# Usage: mercury-network-dns [status | set <Cloudflare|Google|DHCP|Custom>]
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-network-dns [status | set <Cloudflare|Google|DHCP|Custom>]" >&2
+  exit 2
+}
+
+if ! command -v omarchy-dns >/dev/null 2>&1; then
+  echo "omarchy-dns is missing (it comes with Omarchy's omarchy package)." >&2
+  exit 1
+fi
+
+case "${1:-status}" in
+  status)
+    (( $# <= 1 )) || usage
+    omarchy-dns
+    ;;
+  set)
+    (( $# == 2 )) || usage
+    case "$2" in
+      Cloudflare | Google | DHCP | Custom) ;;
+      *) echo "Unknown provider: $2 (use Cloudflare, Google, DHCP or Custom)" >&2; exit 2 ;;
+    esac
+    echo "To set DNS to $2, run this yourself (it needs root):"
+    echo "  sudo omarchy-dns $2"
+    if [[ $2 == Custom ]]; then
+      echo "Custom asks for the servers on the next line, e.g. '192.168.1.1 1.1.1.1'."
+    fi
+    ;;
+  *) usage ;;
+esac
