@@ -50,3 +50,8 @@ util-linux              # setpriv, setsid
 dbus                    # dbus-monitor: sleep and lid signals
 systemd                 # systemd-inhibit, busctl, systemctl
 glib2                   # gsettings: GTK settings from the menu
+
+# Getting the repo onto the machine: git clones it, git-lfs fetches the wallpapers
+git                     # git clone and pull of this repo (README: Install)
+git-lfs                 # the wallpapers in themes/ are Git LFS objects
+less                    # git's pager: git log and git diff fail without it

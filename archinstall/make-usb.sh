@@ -106,9 +106,19 @@ if [[ ! -b $PART ]]; then
   die "partition $PART did not appear; unplug the stick, plug it back in, then run this again"
 fi
 
-# The desktop may have mounted the new partition by now.
-unmount_all
-mkfs.vfat -F 32 -n "$LABEL" "$PART"
+# The desktop mounts the new partition as soon as the kernel sees it, and mkfs.vfat refuses a
+# mounted partition. Unmount and try again until the format goes through.
+formatted=0
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  udevadm settle 2>/dev/null || true
+  unmount_all
+  if mkfs.vfat -F 32 -n "$LABEL" "$PART"; then
+    formatted=1
+    break
+  fi
+  sleep 2
+done
+[[ $formatted -eq 1 ]] || die "could not format $PART: it stayed mounted"
 sync
 
 echo "Copying the archinstall config"
