@@ -3,9 +3,12 @@
 #   a. ~/.config/quickshell/mercury -> shell/
 #   b. every bin/mercury-* -> ~/.local/bin
 #   c. niri: ~/.config/mercury/niri/mercury.kdl -> niri/mercury.kdl, and one include line
-#      for it at the end of ~/.config/niri/config.kdl
+#      for it at the end of ~/.config/niri/config.kdl. niri's default config starts waybar;
+#      that line is commented out, since Mercury Shell is the bar.
 #   d. ~/.config/mercury/{theme,niri} and ~/.local/state/mercury
 #   e. ~/.config/environment.d/50-mercury.conf: ~/.local/bin on PATH for the desktop session
+#   f. wallpapers: git lfs pull, when the checkout holds LFS pointer files instead of images
+#   g. theme: mercury-theme-set catppuccin, only when no theme has been set yet
 # Nothing is deleted. A real file or directory that is not already our link is moved to
 # NAME.mercury-bak-STAMP before a link replaces it, and config.kdl is copied to a backup
 # before the include line is added. Installs no packages and uses no sudo.
@@ -23,7 +26,8 @@ Links Mercury Shell into place and adds its niri include. Safe to run again.
 
 Steps: quickshell config link, bin/mercury-* links in ~/.local/bin, niri include
 (~/.config/niri/config.kdl), the ~/.config/mercury and state directories, and the
-desktop session PATH (~/.config/environment.d/50-mercury.conf).
+desktop session PATH (~/.config/environment.d/50-mercury.conf), the wallpapers
+(git lfs pull), and a first theme when none is set.
 EOF
 }
 
@@ -188,6 +192,16 @@ else
   fi
 fi
 
+# niri's default config.kdl ends up with two bars: waybar and Mercury's.
+WAYBAR_LINE='spawn-at-startup "waybar"'
+if [[ -f $CFG ]] && grep -qxF -- "$WAYBAR_LINE" "$CFG"; then
+  say "  comment out $WAYBAR_LINE in $CFG (Mercury Shell is the bar; copy kept at $CFG.mercury-bak-$STAMP-waybar)"
+  if ((!DRY)); then
+    cp -pL -- "$CFG" "$CFG.mercury-bak-$STAMP-waybar"
+    sed -i 's|^spawn-at-startup "waybar"$|// spawn-at-startup "waybar"  // Mercury Shell is the bar.|' "$CFG"
+  fi
+fi
+
 say "d. State directory"
 act mkdir -p -- "$HOME/.local/state/mercury"
 
@@ -199,6 +213,32 @@ ensure_text "$CONF/environment.d/50-mercury.conf" '# Mercury: put ~/.local/bin o
 # mercury-* commands from there. systemd reads this when the user session starts, so it
 # takes effect at the next login.
 PATH=$HOME/.local/bin:${PATH}'
+
+# A clone made before `git lfs install` holds small text pointers instead of the images.
+say "f. Wallpapers (Git LFS)"
+sample=$(find "$REPO/themes" -path '*/backgrounds/*' -type f -print -quit 2>/dev/null || true)
+if [[ -z $sample ]]; then
+  say "  ok: no wallpapers in the checkout"
+elif ! head -c 40 -- "$sample" | grep -q '^version https://git-lfs'; then
+  say "  ok: wallpapers are downloaded"
+elif ! git -C "$REPO" lfs version >/dev/null 2>&1; then
+  say "  warning: the wallpapers are Git LFS pointers and git-lfs is not installed (git-lfs, extra)"
+else
+  say "  download the wallpapers: git lfs install --local, git lfs pull"
+  if ((!DRY)); then
+    git -C "$REPO" lfs install --local >/dev/null
+    git -C "$REPO" lfs pull || say "  warning: git lfs pull failed; run it again in $REPO"
+  fi
+fi
+
+# Without a theme there is no colors.json, niri border colours, terminal theme or background.
+say "g. Theme"
+if [[ -f $MERC/theme/name ]]; then
+  say "  ok: theme $(head -n 1 -- "$MERC/theme/name")"
+else
+  say "  apply the default theme: mercury-theme-set catppuccin"
+  act "$REPO/bin/mercury-theme-set" catppuccin
+fi
 
 if ((DRY)); then
   say "Dry run finished. Nothing was changed."
