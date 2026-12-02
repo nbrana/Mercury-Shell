@@ -1,0 +1,208 @@
+#!/usr/bin/env bash
+# mercury-install: put Mercury Shell in place. Idempotent: run it again at any time.
+#   a. ~/.config/quickshell/mercury -> shell/
+#   b. every bin/mercury-* -> ~/.local/bin
+#   c. niri: ~/.config/mercury/niri/mercury.kdl -> niri/mercury.kdl, and one include line
+#      for it at the end of ~/.config/niri/config.kdl
+#   d. ~/.config/mercury/{theme,niri} and ~/.local/state/mercury
+#   e. ~/.config/environment.d/50-mercury.conf: ~/.local/bin on PATH for the desktop session
+# Nothing is deleted. A real file or directory that is not already our link is moved to
+# NAME.mercury-bak-STAMP before a link replaces it, and config.kdl is copied to a backup
+# before the include line is added. Installs no packages and uses no sudo.
+# Usage: mercury-install [--dry-run] [--help]
+set -euo pipefail
+
+usage() {
+  cat <<'EOF'
+Usage: mercury-install [--dry-run] [--help]
+
+Links Mercury Shell into place and adds its niri include. Safe to run again.
+
+  --dry-run   print each step and change nothing
+  --help      show this help
+
+Steps: quickshell config link, bin/mercury-* links in ~/.local/bin, niri include
+(~/.config/niri/config.kdl), the ~/.config/mercury and state directories, and the
+desktop session PATH (~/.config/environment.d/50-mercury.conf).
+EOF
+}
+
+DRY=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY=1 ;;
+    -h | --help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage >&2
+      echo "mercury-install: unknown option: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
+
+REPO=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
+STAMP=$(date +%Y%m%d-%H%M%S)
+BIN="$HOME/.local/bin"
+MERC="$CONF/mercury"
+NIRI_DIR="$CONF/niri"
+CFG="$NIRI_DIR/config.kdl"
+INCLUDE='include "~/.config/mercury/niri/mercury.kdl"'
+
+say() { printf '%s\n' "$*"; }
+
+# Run a command. In dry-run mode do nothing: the step's own line says what would happen.
+act() {
+  if ((!DRY)); then
+    "$@"
+  fi
+}
+
+# Move an existing path aside. Nothing is deleted.
+backup() {
+  local dst="$1.mercury-bak-$STAMP"
+  say "  back up $1 -> $dst"
+  act mv -- "$1" "$dst"
+}
+
+# Link DST to SRC. Leaves a correct link alone; backs up anything else in the way.
+link_ours() {
+  local src="$1" dst="$2"
+  if [[ -L $dst ]] && [[ $(readlink -f -- "$dst") == "$(readlink -f -- "$src")" ]]; then
+    say "  ok: $dst"
+    return 0
+  fi
+  if [[ -e $dst || -L $dst ]]; then
+    backup "$dst"
+  fi
+  act mkdir -p -- "$(dirname -- "$dst")"
+  act ln -s -- "$src" "$dst"
+  say "  link $dst -> $src"
+}
+
+# Create a generated file with the given text, only when it does not exist yet.
+ensure_file() {
+  local path="$1" text="$2"
+  if [[ -e $path ]]; then
+    say "  ok: $path"
+    return 0
+  fi
+  say "  create $path"
+  act mkdir -p -- "$(dirname -- "$path")"
+  if ((!DRY)); then
+    printf '%s\n' "$text" >"$path"
+  fi
+}
+
+# Write a generated file with exactly this text. Left alone when it already matches; a
+# different file is moved aside first.
+ensure_text() {
+  local path="$1" text="$2"
+  if [[ -f $path ]] && [[ $(cat -- "$path") == "$text" ]]; then
+    say "  ok: $path"
+    return 0
+  fi
+  if [[ -e $path || -L $path ]]; then
+    backup "$path"
+  fi
+  say "  write $path"
+  act mkdir -p -- "$(dirname -- "$path")"
+  if ((!DRY)); then
+    printf '%s\n' "$text" >"$path"
+  fi
+}
+
+# Preflight: the repo pieces we link must exist, and the tools should be there.
+if [[ ! -d $REPO/shell ]]; then
+  echo "mercury-install: $REPO/shell is missing" >&2
+  exit 1
+fi
+if [[ ! -f $REPO/niri/mercury.kdl ]]; then
+  echo "mercury-install: $REPO/niri/mercury.kdl is missing" >&2
+  exit 1
+fi
+if [[ -d $CFG ]]; then
+  echo "mercury-install: $CFG is a directory, not a config file" >&2
+  exit 1
+fi
+
+say "Mercury Shell at $REPO"
+if ((DRY)); then
+  say "(dry run: nothing will change)"
+fi
+
+say "preflight"
+if command -v niri >/dev/null 2>&1; then
+  ver=$(niri --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -n 1 || true)
+  if [[ -n $ver ]] && [[ $(printf '%s\n' 26.04 "$ver" | sort -V | sed -n '1p') != 26.04 ]]; then
+    say "  warning: niri $ver is older than 26.04. mercury.kdl needs 26.04 for ~/ and optional includes."
+  else
+    say "  niri ${ver:-found}"
+  fi
+else
+  say "  warning: niri is not installed (niri, extra). Mercury's niri config is inert without it."
+fi
+command -v qs >/dev/null 2>&1 || say "  warning: qs (quickshell, extra) is not on PATH"
+command -v jq >/dev/null 2>&1 || say "  warning: jq (extra) is not installed; the monitor and close-all helpers need it"
+case ":$PATH:" in
+  *":$BIN:"*) ;;
+  *) say "  note: $BIN is not on PATH in this shell. Step e puts it on the desktop session's PATH." ;;
+esac
+
+say "a. Quickshell config"
+link_ours "$REPO/shell" "$CONF/quickshell/mercury"
+
+say "b. Commands in $BIN"
+for src in "$REPO"/bin/mercury-*; do
+  [[ -f $src ]] || continue
+  [[ -x $src ]] || say "  warning: $src is not executable"
+  link_ours "$src" "$BIN/$(basename -- "$src")"
+done
+
+say "c. Mercury niri config and niri include"
+act mkdir -p -- "$MERC/theme" "$MERC/niri" "$HOME/.local/state/mercury"
+link_ours "$REPO/niri/mercury.kdl" "$MERC/niri/mercury.kdl"
+ensure_file "$MERC/niri/animations.kdl" "$(printf '%s\n' \
+  '// Mercury: niri animations. Written by mercury-niri-animations.' \
+  'animations {' \
+  '    on' \
+  '}')"
+ensure_file "$MERC/niri/outputs.kdl" '// Mercury: monitor settings. Written by mercury-monitor-set; empty means niri defaults.'
+
+if [[ -f $CFG ]] && grep -qxF -- "$INCLUDE" "$CFG"; then
+  say "  ok: $CFG already includes Mercury"
+elif [[ -e $CFG ]]; then
+  say "  add the include line to the end of $CFG (copy kept at $CFG.mercury-bak-$STAMP)"
+  if ((!DRY)); then
+    cp -pL -- "$CFG" "$CFG.mercury-bak-$STAMP"
+    printf '\n// Mercury Shell (added by mercury-install). Keep it last so Mercury binds win.\n%s\n' "$INCLUDE" >>"$CFG"
+  fi
+else
+  say "  create $CFG with the include line"
+  act mkdir -p -- "$NIRI_DIR"
+  if ((!DRY)); then
+    printf '// niri config. Settings below the include line override Mercury.\n%s\n' "$INCLUDE" >"$CFG"
+  fi
+fi
+
+say "d. State directory"
+act mkdir -p -- "$HOME/.local/state/mercury"
+
+# The niri binds run mercury-* by name, and a session started from a login manager does not
+# read ~/.bashrc. systemd reads environment.d when the user session starts, so this takes
+# effect at the next login.
+say "e. Desktop session PATH"
+ensure_text "$CONF/environment.d/50-mercury.conf" '# Mercury: put ~/.local/bin on PATH for the desktop session. The niri binds run the
+# mercury-* commands from there. systemd reads this when the user session starts, so it
+# takes effect at the next login.
+PATH=$HOME/.local/bin:${PATH}'
+
+if ((DRY)); then
+  say "Dry run finished. Nothing was changed."
+else
+  # Real install done; niri reloads its config on its own when the include changes.
+  say "Done. Start niri (or log out and back in) so spawn-at-startup runs qs -c mercury."
+fi

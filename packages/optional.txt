@@ -1,0 +1,26 @@
+# Packages for features Mercury Shell uses when present. install.sh installs them unless
+# you pass --minimal. Official Arch repositories only.
+
+# Screen sharing in apps (browsers, meeting tools)
+xdg-desktop-portal-gnome
+
+# Bar widgets and menu entries
+tailscale               # Tailscale widget (start it with: sudo systemctl enable --now tailscaled)
+ufw                     # firewall status in the system menu
+snapper                 # snapshots from the system menu (needs a snapper config)
+pacman-contrib          # checkupdates: update check
+
+# Fingerprint and security keys
+fprintd                 # fingerprint enrolment and sudo/lock fingerprint checks
+pam-u2f                 # pamu2fcfg: security key enrolment
+libfido2                # fido2-token: security key status
+
+# Dotfiles (dotfiles/) and the menu's terminal tools
+neovim
+starship
+zoxide
+eza
+bat
+tmux
+btop
+fzf

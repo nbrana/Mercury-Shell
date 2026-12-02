@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+
+# Prints the names of the themes mercury-theme-set accepts: folders holding a colors.toml in
+# ~/.config/mercury/themes/ and in themes/ of the repo. Usage: mercury-theme-list
+set -euo pipefail
+export LC_ALL=C
+
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+ROOT=$(dirname -- "$(dirname -- "$SELF")")
+shopt -s nullglob
+
+for base in "$HOME/.config/mercury/themes" "$ROOT/themes"; do
+  for dir in "$base"/*/; do
+    [[ -f $dir/colors.toml ]] || continue
+    name=${dir%/}
+    echo "${name##*/}"
+  done
+done | sort -u

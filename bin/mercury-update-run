@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Update the system: rollback snapshot, pacman -Syu, reboot check, then restart the Mercury shell.
+# Port of the core of omarchy-update. Not ported: migrations, hooks, mise, AUR builds, firmware and
+# the Omarchy package channels. Those stay with Omarchy's own update on an Omarchy install.
+# Usage: mercury-update-run [--dry-run] [--yes] [--no-snapshot] [--bypass-omarchy-guard]
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-update-run [--dry-run] [--yes] [--no-snapshot] [--bypass-omarchy-guard]" >&2
+  exit 2
+}
+
+# Omarchy's libalpm hook refuses a full upgrade that does not come from omarchy update, which also
+# runs Omarchy's migrations. Mercury skips those, so it only upgrades past the guard when asked to.
+guard_hook=/usr/share/libalpm/hooks/00-omarchy-update-guard.hook
+
+dry_run=0
+assume_yes=0
+take_snapshot=1
+bypass_guard=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    --yes) assume_yes=1 ;;
+    --no-snapshot) take_snapshot=0 ;;
+    --bypass-omarchy-guard) bypass_guard=1 ;;
+    *) usage ;;
+  esac
+done
+
+guard_present=0
+if [[ -e $guard_hook ]]; then
+  guard_present=1
+fi
+
+if (( guard_present && ! bypass_guard )); then
+  echo "Omarchy's update guard is installed and blocks a direct system upgrade." >&2
+  echo "Use omarchy update (it also runs Omarchy's migrations), or pass --bypass-omarchy-guard" >&2
+  echo "to upgrade with pacman and skip the migrations." >&2
+  exit 1
+fi
+
+echo "Plan:"
+if (( take_snapshot )); then
+  echo "  1. Rollback snapshot: omarchy-snapshot create"
+else
+  echo "  1. Rollback snapshot: skipped (--no-snapshot)"
+fi
+if (( bypass_guard )); then
+  echo "  2. Upgrade packages: sudo env OMARCHY_ALLOW_DIRECT_PACMAN=1 pacman -Syu (guard bypassed; no migrations)"
+else
+  echo "  2. Upgrade packages: sudo pacman -Syu (AUR packages are not updated)"
+fi
+echo "  3. Check whether a reboot is needed (kernel replaced)"
+echo "  4. Restart the shell: qs kill -c mercury; qs -c mercury"
+
+if (( dry_run )); then
+  echo "Dry run: nothing changed."
+  exit 0
+fi
+
+if (( ! assume_yes )); then
+  if [[ ! -t 0 ]]; then
+    echo "No terminal to confirm on. Pass --yes to run without asking." >&2
+    exit 1
+  fi
+  read -r -p "Continue? [y/N] " answer
+  [[ ${answer,,} == y || ${answer,,} == yes ]] || { echo "Cancelled."; exit 0; }
+fi
+
+if (( take_snapshot )); then
+  if ! command -v omarchy-snapshot >/dev/null 2>&1; then
+    echo "No snapshot tool (omarchy-snapshot). Not updating without a rollback point." >&2
+    echo "Set up snapper, or pass --no-snapshot to update anyway." >&2
+    exit 1
+  fi
+  if ! omarchy-snapshot create; then
+    echo "Snapshot failed. Not updating. Fix snapper, or pass --no-snapshot to update anyway." >&2
+    exit 1
+  fi
+fi
+
+if (( bypass_guard )); then
+  sudo env OMARCHY_ALLOW_DIRECT_PACMAN=1 pacman -Syu
+else
+  sudo pacman -Syu
+fi
+
+if [[ ! -d /usr/lib/modules/$(uname -r) ]]; then
+  echo "A new kernel was installed. Reboot to use it: systemctl reboot"
+fi
+
+if command -v qs >/dev/null 2>&1; then
+  # Updates replace the shell's QML, so a stale process could keep old code. Restart it detached,
+  # so it outlives this terminal. A missing instance is fine.
+  qs kill -c mercury >/dev/null 2>&1 || true
+  setsid -f qs -c mercury >/dev/null 2>&1 </dev/null || echo "Could not restart the shell: run qs -c mercury" >&2
+fi
+
+echo "Update finished."

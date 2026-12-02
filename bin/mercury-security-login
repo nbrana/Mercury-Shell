@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Passwordless login: a disk key placed in the boot image, so the machine starts without the disk password.
+# Not ported. Omarchy's setup (omarchy-setup-security-passwordless-login, about 700 lines) rewrites the
+# boot image and runs sudo itself. This script only reports whether the disk is set up for it.
+# Usage: mercury-security-login [status]
+set -euo pipefail
+
+if (( $# > 1 )) || [[ ${1:-status} != status ]]; then
+  echo "Usage: mercury-security-login [status]" >&2
+  exit 2
+fi
+
+keyfiles=""
+if [[ -r /etc/crypttab ]]; then
+  keyfiles=$(grep -v '^[[:space:]]*#' /etc/crypttab | grep -E '[[:space:]]/[^[:space:]]+' || true)
+fi
+
+if [[ -n $keyfiles ]]; then
+  echo "crypttab entries that use a key file (check whether it is the boot-image key):"
+  echo "$keyfiles"
+else
+  echo "No key-file entries in /etc/crypttab."
+fi
+
+cat <<'NOTE'
+
+Turning passwordless login on or off is not ported. On an Omarchy install, see chapter 48 of the
+manual, then use Setup > Security > Passwordless Login or the omarchy-setup-security-passwordless-login
+command. It leaves the disk unprotected if the machine is stolen, so turn it on only while you need it.
+NOTE

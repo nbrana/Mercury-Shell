@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+
+# Moves to the next still for the current theme, wrapping at the end, and sets it with
+# mercury-background-set. If the current background is not one of the theme's, the first
+# still is used. Usage: mercury-background-next
+set -euo pipefail
+export LC_ALL=C
+
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+BIN_DIR=$(dirname -- "$SELF")
+STATE="$HOME/.config/mercury/theme"
+
+mapfile -t backgrounds < <("$BIN_DIR/mercury-background-list")
+if (( ${#backgrounds[@]} == 0 )); then
+  echo "This theme has no backgrounds" >&2
+  exit 1
+fi
+
+current=$(head -n 1 -- "$STATE/background" 2>/dev/null || true)
+next=${backgrounds[0]}
+for i in "${!backgrounds[@]}"; do
+  if [[ ${backgrounds[$i]} == "$current" ]]; then
+    next=${backgrounds[$(( (i + 1) % ${#backgrounds[@]} ))]}
+    break
+  fi
+done
+
+"$BIN_DIR/mercury-background-set" "$next"

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Measure download or upload speed. Wraps omarchy-network-speedtest, which runs Omarchy's speed test
+# client (/usr/lib/omarchy/speedtest, package omarchy-speedtest). The client has no Hyprland calls.
+# Usage: mercury-network-speedtest [down | up]
+set -euo pipefail
+
+if (( $# != 1 )) || [[ $1 != down && $1 != up ]]; then
+  echo "Usage: mercury-network-speedtest [down | up]" >&2
+  exit 2
+fi
+
+if ! command -v omarchy-network-speedtest >/dev/null 2>&1; then
+  echo "omarchy-network-speedtest is missing (it comes with Omarchy's omarchy package)." >&2
+  exit 1
+fi
+
+exec omarchy-network-speedtest "$1"

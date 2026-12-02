@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# mercury-niri-animations: turn niri's animations on, off, or toggle them.
+# Writes ~/.config/mercury/niri/animations.kdl, which niri/mercury.kdl includes, then
+# asks niri to reload its config. Usage: mercury-niri-animations on|off|toggle
+set -euo pipefail
+
+FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mercury/niri/animations.kdl"
+
+usage() {
+  echo "Usage: mercury-niri-animations on|off|toggle" >&2
+}
+
+# "off" when the file has an off flag, otherwise "on".
+current() {
+  if [[ -f $FILE ]] && grep -qE '^[[:space:]]*off[[:space:]]*$' "$FILE"; then
+    echo off
+  else
+    echo on
+  fi
+}
+
+case "${1:-}" in
+  on | off) want="$1" ;;
+  toggle)
+    if [[ $(current) == on ]]; then want=off; else want=on; fi
+    ;;
+  *)
+    usage
+    exit 2
+    ;;
+esac
+
+mkdir -p "$(dirname "$FILE")"
+tmp=$(mktemp "$FILE.XXXXXX")
+{
+  echo "// Mercury: niri animations. Written by mercury-niri-animations."
+  echo "animations {"
+  echo "    $want"
+  echo "}"
+} >"$tmp"
+chmod 644 "$tmp"
+mv -f "$tmp" "$FILE"
+
+# niri also watches included files, so the reload is a nudge. It fails when niri is
+# not running; the file is written either way.
+if ! niri msg action load-config-file >/dev/null 2>&1; then
+  echo "mercury-niri-animations: niri did not reload (is it running?)" >&2
+fi
+
+echo "animations: $want"

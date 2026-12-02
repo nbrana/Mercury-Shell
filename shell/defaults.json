@@ -1,0 +1,56 @@
+{
+  "bar": {
+    "height": 32,
+    "position": "top",
+    "layout": {
+      "left": [
+        "menu",
+        "workspaces",
+        "activeWindow"
+      ],
+      "center": [
+        "clock"
+      ],
+      "right": [
+        "indicators",
+        "tray",
+        "agents",
+        "weather",
+        "audio",
+        "microphone",
+        "bluetooth",
+        "network",
+        "tailscale",
+        "monitor",
+        "power"
+      ]
+    }
+  },
+  "idle": {
+    "screensaver": 150,
+    "lock": 300
+  },
+  "dock": {
+    "pinned": [
+      "foot",
+      "chromium",
+      "obsidian",
+      "dev.zed.Zed",
+      "org.gnome.Nautilus",
+      "btop"
+    ]
+  },
+  "nightlight": {
+    "temperature": 4000,
+    "dayTemperature": 6500,
+    "latitude": null,
+    "longitude": null
+  },
+  "clock": {
+    "format": "dddd HH:mm",
+    "formatAlt": "d MMMM 'W'ww yyyy"
+  },
+  "lockscreen": {
+    "beforeSuspend": true
+  }
+}

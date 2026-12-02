@@ -1,0 +1,55 @@
+#!/bin/bash
+# mercury-pick PROMPT [ITEM...]
+#
+# Shows a picker in the Mercury menu and prints the chosen item on stdout.
+# Exit status: 0 an item was chosen, 1 cancelled (Esc, or the menu closed the pick),
+# 2 failed (usage, no XDG_RUNTIME_DIR, or the Mercury shell is not running).
+#
+# Handoff (scripts and the shell meet through files in a private directory):
+#   1. This script writes the items, one per line, to $dir/items.
+#   2. It calls the menu over IPC:
+#        qs -c mercury ipc call menu pick PROMPT $dir/items $dir/result
+#      The menu (shell/Menu/Menu.qml, pick()) shows the list.
+#   3. Enter or Esc makes the menu write $dir/result atomically (temp file, then rename).
+#      Line 1 is "ok" or "cancel". Line 2 is the chosen item when it is "ok".
+#   4. This script polls for $dir/result, reads it, removes $dir and exits.
+# Items must be single lines. Blank items are dropped.
+
+if (( $# < 1 )); then
+  echo "usage: mercury-pick PROMPT [ITEM...]" >&2
+  exit 2
+fi
+
+prompt=$1
+shift
+
+if [[ -z ${XDG_RUNTIME_DIR:-} ]]; then
+  echo "mercury-pick: XDG_RUNTIME_DIR is not set" >&2
+  exit 2
+fi
+
+dir=$(mktemp -d "$XDG_RUNTIME_DIR/mercury-pick.XXXXXX") || exit 2
+trap 'rm -rf -- "$dir"' EXIT
+
+items=$dir/items
+result=$dir/result
+printf '%s\n' "$@" > "$items"
+
+if ! qs -c mercury ipc call menu pick "$prompt" "$items" "$result" > /dev/null; then
+  echo "mercury-pick: the Mercury shell is not running" >&2
+  exit 2
+fi
+
+# Poll for the result. A picker waits on a person, so a short interval costs nothing,
+# and the file only appears once the menu has finished writing it.
+while [[ ! -e $result ]]; do
+  sleep 0.1
+done
+
+{ IFS= read -r status; IFS= read -r choice; } < "$result"
+
+if [[ $status != ok ]]; then
+  exit 1
+fi
+
+printf '%s\n' "$choice"

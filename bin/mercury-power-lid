@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Laptop lid behaviour under niri. Ports Omarchy's lid-close, lid-open and lid-inhibit scripts, which
+# used Hyprland's monitor list. Here the external display check reads /sys/class/drm.
+# Usage: mercury-power-lid [status | reconcile [--dry-run] | on-close | on-open]
+#   status      show logind's lid actions, the lid state, and whether the inhibitor is held
+#   reconcile   hold logind's lid inhibitor while an external display is in use on a laptop
+#   on-close    lock the screen if the lid just closed with no external display (via the shell)
+#   on-open     reconcile again (waking is the lock screen's job)
+# Setting logind's lid actions needs root; see the status output for the command.
+set -euo pipefail
+
+UNIT="mercury-lid-inhibit.service"
+drm_path="${MERCURY_DRM_PATH:-/sys/class/drm}"
+acpi_lid="${MERCURY_ACPI_LID_PATH:-/proc/acpi/button/lid}"
+dmi_chassis="${MERCURY_DMI_CHASSIS_TYPE_PATH:-/sys/class/dmi/id/chassis_type}"
+
+usage() {
+  echo "Usage: mercury-power-lid [status | reconcile [--dry-run] | on-close | on-open]" >&2
+  exit 2
+}
+
+# logind's answer for a lid action: ignore, suspend, lock, poweroff and so on.
+logind_action() {
+  local value
+  if ! value=$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
+    org.freedesktop.login1.Manager "$1" 2>/dev/null); then
+    echo unknown
+    return 0
+  fi
+  value=${value#s \"}
+  value=${value%\"}
+  printf '%s\n' "$value"
+}
+
+# True for a laptop or notebook chassis (SMBIOS types 8, 9, 10 and 14).
+is_laptop() {
+  local type=""
+  [[ -r $dmi_chassis ]] && type=$(<"$dmi_chassis")
+  case "$type" in
+    8 | 9 | 10 | 14) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+lid_closed() {
+  local state
+  for state in "$acpi_lid"/*/state; do
+    [[ -r $state ]] || continue
+    if grep -q closed "$state"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Connectors of the types logind does not count as a docked display, when connected. Internal panels
+# (eDP, LVDS, DSI) are left out. Omarchy's version asks Hyprland whether each is enabled; this one
+# cannot tell a display switched off in niri from one that is on, so it counts connected outputs.
+uncounted_displays() {
+  local status connector
+  for status in "$drm_path"/card*-*/status; do
+    [[ -r $status ]] || continue
+    connector=${status%/status}
+    connector=${connector##*/}
+    case $connector in
+      card*-USB-* | card*-Unknown-* | card*-DVI-A-* | card*-Composite-*) ;;
+      *) continue ;;
+    esac
+    if [[ $(<"$status") == connected ]]; then
+      printf '%s\n' "${connector#card*-}"
+    fi
+  done
+}
+
+inhibitor_held() {
+  systemctl --user is-active --quiet "$UNIT"
+}
+
+status() {
+  local lid="unknown" state docked external
+  for state in "$acpi_lid"/*/state; do
+    if [[ -r $state ]]; then
+      lid=$(sed 's/^state: *//' "$state")
+    fi
+  done
+  docked=$(logind_action HandleLidSwitchDocked)
+  external=$(logind_action HandleLidSwitchExternalPower)
+  echo "Lid:               $lid"
+  echo "Laptop:            $(if is_laptop; then echo yes; else echo no; fi)"
+  echo "HandleLidSwitch:   $(logind_action HandleLidSwitch)"
+  echo "Docked (external): $docked"
+  echo "On external power: ${external:-unset (uses HandleLidSwitch)}"
+  local displays
+  displays=$(uncounted_displays | paste -sd, -)
+  echo "External display:  ${displays:-none}"
+  if inhibitor_held; then
+    echo "Inhibitor:         held ($UNIT)"
+  else
+    echo "Inhibitor:         not held"
+  fi
+  if [[ $docked != ignore ]]; then
+    cat <<'NOTE'
+
+To keep the laptop awake with the lid closed while an external display is in use, logind must ignore
+a docked lid. Run these yourself (they need root). The drop-in is separate from the system file, so it
+can be removed on its own:
+  sudo mkdir -p /etc/systemd/logind.conf.d
+  printf '[Login]\nHandleLidSwitchDocked=ignore\n' | sudo tee /etc/systemd/logind.conf.d/90-mercury-lid.conf >/dev/null
+  sudo systemctl restart systemd-logind
+NOTE
+  fi
+}
+
+# Holds or releases the inhibitor, the port of omarchy-system-lid-inhibit.
+reconcile() {
+  local dry_run=0 displays="" wanted=0 docked
+  if [[ ${1:-} == --dry-run ]]; then
+    dry_run=1
+  fi
+
+  displays=$(uncounted_displays)
+  if [[ -n $displays ]] && is_laptop; then
+    docked=$(logind_action HandleLidSwitchDocked)
+    if [[ $docked == ignore ]]; then
+      wanted=1
+    fi
+  fi
+
+  if (( wanted )); then
+    if inhibitor_held; then
+      echo "Inhibitor already held."
+    elif (( dry_run )); then
+      echo "would hold the lid inhibitor ($UNIT)"
+    else
+      systemd-run --user --quiet --collect --unit="$UNIT" \
+        --description="Mercury clamshell lid inhibitor" \
+        --property=PartOf=graphical-session.target \
+        systemd-inhibit --no-ask-password --what=handle-lid-switch --mode=block \
+        --who=Mercury --why="External display in use" sleep infinity
+      echo "Holding the lid inhibitor."
+    fi
+  else
+    if inhibitor_held; then
+      if (( dry_run )); then
+        echo "would release the lid inhibitor ($UNIT)"
+      else
+        systemctl --user stop "$UNIT"
+        echo "Released the lid inhibitor."
+      fi
+    else
+      echo "No lid inhibitor needed."
+    fi
+  fi
+}
+
+on_close() {
+  if lid_closed && [[ -z $(uncounted_displays) ]]; then
+    # The lock screen is the shell's (Overlays/Lock.qml, IPC target "lock"). A shell that is not
+    # running cannot lock, so say so instead of failing silently.
+    if command -v qs >/dev/null 2>&1; then
+      qs -c mercury ipc call lock lock >/dev/null 2>&1 || echo "Shell did not answer: the screen is not locked." >&2
+    fi
+  fi
+  reconcile
+}
+
+case "${1:-status}" in
+  status) status ;;
+  reconcile) shift; reconcile "${1:-}" ;;
+  on-close) on_close ;;
+  on-open) reconcile ;;
+  *) usage ;;
+esac

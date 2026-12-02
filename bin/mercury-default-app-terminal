@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Show or set the default terminal used by xdg-terminal-exec (~/.config/xdg-terminals.list).
+# Port of omarchy-default-terminal. Mercury's default is foot.
+# Usage: mercury-default-app-terminal [--dry-run] [list | current | <foot|alacritty|ghostty|kitty>]
+set -euo pipefail
+
+TERMINALS=(foot alacritty ghostty kitty)
+list_file="${XDG_CONFIG_HOME:-$HOME/.config}/xdg-terminals.list"
+
+usage() {
+  echo "Usage: mercury-default-app-terminal [--dry-run] [list | current | <$(IFS='|'; echo "${TERMINALS[*]}")>]" >&2
+  exit 2
+}
+
+# Command, desktop ID, Arch package, source (repo or aur) and label for one terminal.
+terminal_info() {
+  case "$1" in
+    foot) echo "foot foot.desktop foot repo Foot" ;;
+    alacritty) echo "alacritty Alacritty.desktop alacritty repo Alacritty" ;;
+    ghostty) echo "ghostty com.mitchellh.ghostty.desktop ghostty repo Ghostty" ;;
+    kitty) echo "kitty kitty.desktop kitty repo Kitty" ;;
+    *) return 1 ;;
+  esac
+}
+
+load_terminal() {
+  local info
+  info=$(terminal_info "$1") || usage
+  read -r TERM_CMD TERM_DESKTOP TERM_PKG TERM_SOURCE TERM_LABEL <<<"$info"
+}
+
+# The first desktop ID in the preference list, or nothing.
+current_desktop() {
+  local line
+  [[ -r $list_file ]] || return 0
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    line=${line#"${line%%[![:space:]]*}"}
+    [[ -z $line || $line == \#* ]] && continue
+    printf '%s\n' "$line"
+    return 0
+  done <"$list_file"
+}
+
+current_name() {
+  local id name
+  id=$(current_desktop)
+  for name in "${TERMINALS[@]}"; do
+    load_terminal "$name"
+    if [[ $TERM_DESKTOP == "$id" ]]; then
+      echo "$name"
+      return 0
+    fi
+  done
+  [[ -n $id ]] && echo "$id" || echo "none"
+}
+
+list_terminals() {
+  local current name mark state
+  current=$(current_desktop)
+  for name in "${TERMINALS[@]}"; do
+    load_terminal "$name"
+    mark=" "
+    [[ $TERM_DESKTOP == "$current" ]] && mark="*"
+    state="missing"
+    command -v "$TERM_CMD" >/dev/null 2>&1 && state="installed"
+    printf '%s %-10s %-10s %s (package: %s)\n' "$mark" "$name" "$state" "$TERM_LABEL" "$TERM_PKG"
+  done
+}
+
+set_terminal() {
+  load_terminal "$1"
+
+  if ! command -v "$TERM_CMD" >/dev/null 2>&1; then
+    echo "$TERM_LABEL is not installed. Install it first, then run this again:" >&2
+    echo "  sudo pacman -S $TERM_PKG" >&2
+    exit 1
+  fi
+
+  if (( dry_run )); then
+    echo "would write $list_file with: $TERM_DESKTOP"
+    exit 0
+  fi
+
+  mkdir -p "$(dirname "$list_file")"
+  {
+    echo "# Terminal emulator preference order for xdg-terminal-exec"
+    echo "# The first found and valid terminal will be used"
+    echo "$TERM_DESKTOP"
+  } >"$list_file.tmp"
+  mv -f "$list_file.tmp" "$list_file"
+
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send "Default terminal set to $TERM_LABEL" 2>/dev/null || true
+  fi
+  echo "Default terminal set to $TERM_LABEL"
+}
+
+dry_run=0
+if [[ ${1:-} == "--dry-run" ]]; then
+  dry_run=1
+  shift
+fi
+
+(( $# <= 1 )) || usage
+
+case "${1:-current}" in
+  current) current_name ;;
+  list) list_terminals ;;
+  -h | --help) usage ;;
+  *)
+    terminal_info "$1" >/dev/null || usage
+    set_terminal "$1"
+    ;;
+esac

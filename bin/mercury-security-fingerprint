@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Fingerprint login for sudo and polkit (fprintd + PAM). Status is read-only. Setup needs root, so this
+# prints the commands for you to run. Port of Omarchy's fingerprint setup without its full-screen panel
+# and without the lid-closed PAM gate (that gate calls Omarchy's omarchy-hw-laptop-closed).
+# Usage: mercury-security-fingerprint [status | setup]
+set -euo pipefail
+USER=${USER:-$(id -un)}
+
+usage() {
+  echo "Usage: mercury-security-fingerprint [status | setup]" >&2
+  exit 2
+}
+
+status() {
+  local pkg="not installed" enrolled="unknown" sudo_pam="no" polkit_pam="no"
+  if pacman -Q fprintd >/dev/null 2>&1; then
+    pkg="installed"
+  fi
+  if [[ $pkg == installed ]] && command -v fprintd-list >/dev/null 2>&1; then
+    # Listing your own prints usually works without root. If it does not, say so.
+    if listing=$(fprintd-list "$USER" 2>/dev/null); then
+      enrolled="$(grep -c ' - #' <<<"$listing" || true) finger(s)"
+    else
+      enrolled="unknown (run: fprintd-list $USER)"
+    fi
+  fi
+  if grep -q pam_fprintd.so /etc/pam.d/sudo 2>/dev/null; then sudo_pam="yes"; fi
+  if grep -q pam_fprintd.so /etc/pam.d/polkit-1 2>/dev/null; then polkit_pam="yes"; fi
+  echo "fprintd package:   $pkg"
+  echo "Enrolled:          $enrolled"
+  echo "PAM sudo:          $sudo_pam"
+  echo "PAM polkit:        $polkit_pam"
+}
+
+setup() {
+  cat <<'CMD'
+To set up fingerprint login, run these yourself, in order (they need root):
+  sudo pacman -S --needed fprintd usbutils
+  sudo fprintd-enroll "$USER"        # touch the sensor until it says Enrolled
+  fprintd-verify                     # touch once more to check the match
+Then put fingerprint first in the sudo and polkit PAM stacks (skip a file that does not exist):
+  grep -q pam_fprintd.so /etc/pam.d/sudo || sudo sed -i '1i auth      sufficient pam_fprintd.so' /etc/pam.d/sudo
+  [ -f /etc/pam.d/polkit-1 ] && { grep -q pam_fprintd.so /etc/pam.d/polkit-1 || sudo sed -i '1i auth      sufficient pam_fprintd.so' /etc/pam.d/polkit-1; }
+Test with: sudo -k && sudo true
+CMD
+}
+
+case "${1:-status}" in
+  status) status ;;
+  setup) setup ;;
+  *) usage ;;
+esac

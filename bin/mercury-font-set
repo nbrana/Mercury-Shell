@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+
+# Sets the monospace font for the shell and the terminals. Writes the family to
+# ~/.config/mercury/theme/font, then re-applies the current theme so colors.json and the
+# terminal configs carry it. Usage: mercury-font-set <font-family>
+set -euo pipefail
+export LC_ALL=C
+
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+BIN_DIR=$(dirname -- "$SELF")
+STATE="$HOME/.config/mercury/theme"
+FONT_RE='^[A-Za-z0-9][A-Za-z0-9 ._+-]*$'
+
+family=${1:-}
+if [[ -z $family ]]; then
+  echo "Usage: mercury-font-set <font-family>" >&2
+  exit 1
+fi
+
+# The name is written into JSON and config files, so only plain family names are taken.
+if [[ ! $family =~ $FONT_RE ]]; then
+  echo "Invalid font name: $family" >&2
+  exit 1
+fi
+
+# fontconfig lists a family with its aliases, comma-separated; any of them matches. The
+# list is read whole first: awk stopping early on a pipe would make fc-list fail.
+families=$(fc-list : family)
+found=$(WANT="$family" awk -F, '
+  { for (i = 1; i <= NF; i++) if ($i == ENVIRON["WANT"]) { print "yes"; exit } }
+' <<<"$families")
+if [[ $found != yes ]]; then
+  echo "Font '$family' not found." >&2
+  exit 1
+fi
+
+mkdir -p -- "$STATE"
+printf '%s\n' "$family" >"$STATE/font"
+
+theme=$(head -n 1 -- "$STATE/name" 2>/dev/null || true)
+"$BIN_DIR/mercury-theme-set" "${theme:-catppuccin}"

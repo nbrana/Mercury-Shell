@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+
+# Prints the GTK icon themes installed for this user or the system: directories with an
+# index.theme that lists icon directories. Cursor-only themes, and hicolor, the fallback,
+# are left out. Usage: mercury-icons-list
+set -euo pipefail
+export LC_ALL=C
+
+dirs=("$HOME/.local/share/icons" "$HOME/.icons")
+IFS=: read -r -a data_dirs <<<"${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+for data in "${data_dirs[@]}"; do
+  dirs+=("$data/icons")
+done
+
+shopt -s nullglob
+for base in "${dirs[@]}"; do
+  for dir in "$base"/*/; do
+    dir=${dir%/}
+    name=${dir##*/}
+    [[ $name == hicolor || $name == default ]] && continue
+    [[ -f $dir/index.theme ]] || continue
+    grep -q '^Directories=' "$dir/index.theme" || continue
+    echo "$name"
+  done
+done | sort -u

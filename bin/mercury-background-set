@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+
+# Sets the desktop background: writes the absolute path of an image to
+# ~/.config/mercury/theme/background, which the shell's Background overlay watches.
+# Usage: mercury-background-set <image-path>
+set -euo pipefail
+export LC_ALL=C
+
+STATE="$HOME/.config/mercury/theme"
+
+if [[ -z ${1:-} ]]; then
+  echo "Usage: mercury-background-set <image-path>" >&2
+  exit 1
+fi
+if [[ ! -f $1 ]]; then
+  echo "No such file: $1" >&2
+  exit 1
+fi
+
+# -s keeps symlinks as the user gave them; -e makes a missing path an error.
+path=$(realpath -s -e -- "$1")
+ext=${path##*.}
+ext=${ext,,}
+case $ext in
+  jpg | jpeg | png | webp | gif | bmp) ;;
+  *)
+    echo "Not an image file: $path" >&2
+    exit 1
+    ;;
+esac
+if [[ $path == *$'\n'* ]]; then
+  echo "Path has a newline: $path" >&2
+  exit 1
+fi
+
+mkdir -p -- "$STATE"
+printf '%s\n' "$path" >"$STATE/background"

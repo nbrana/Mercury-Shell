@@ -1,0 +1,198 @@
+// Mercury Shell: the niri side of the desktop. Ports Omarchy's Hyprland input,
+// monitors, looknfeel, windows and the Mercury binds. Owned by niri-config.
+//
+// Included at the END of ~/.config/niri/config.kdl by bin/mercury-install, so the
+// binds and settings here win over niri's defaults. Put your own overrides below
+// that include line in config.kdl.
+//
+// Needs niri 26.04 or later: "~/" in include paths and optional=true.
+//
+// Generated and owned files, all optional includes:
+//   ~/.config/mercury/niri/outputs.kdl     bin/mercury-monitor-set
+//   ~/.config/mercury/niri/animations.kdl  bin/mercury-niri-animations
+//   ~/.config/mercury/theme/niri.kdl       theme owner (colours only)
+
+// Keyboard, mouse and touchpad (Omarchy input.lua). No xkb section: niri then reads
+// the system keymap from systemd-localed, as Omarchy reads /etc/vconsole.conf.
+input {
+    keyboard {
+        repeat-delay 250
+        repeat-rate 40
+        numlock
+    }
+
+    touchpad {
+        tap
+        dwt
+        click-method "clickfinger"
+        scroll-factor 0.4
+        // natural-scroll stays off, as in Omarchy.
+    }
+
+    mouse {
+        // Omarchy: sensitivity 0 and no natural scroll, which are niri's defaults.
+        accel-speed 0.0
+    }
+
+    // Omarchy: follow_mouse = 1.
+    focus-follows-mouse
+}
+
+// Omarchy: GDK_SCALE 2 for GTK apps. bin/mercury-monitor-set writes a value in
+// outputs.kdl (included next) once a scale is chosen, and that one wins.
+environment {
+    GDK_SCALE "2"
+}
+
+// The Mercury shell runs for the whole session. niri starts it at login.
+spawn-at-startup "qs" "-c" "mercury"
+// Power: apply the remembered AC/battery profile, and hold the lid inhibitor if an external display is in use.
+spawn-at-startup "mercury-power-profile" "apply"
+spawn-at-startup "mercury-power-lid" "reconcile"
+
+// Monitors (Omarchy monitors.lua). Every output starts at its preferred mode and is
+// placed automatically. Choices made with bin/mercury-monitor-set come from outputs.kdl.
+include optional=true "~/.config/mercury/niri/outputs.kdl"
+
+// The built-in laptop panel at scale 2, the scale Hyprland's auto setting picks for a
+// 2880x1800 panel (Omarchy's default on that hardware). niri keeps only the first
+// `output` block for each output, so this block sits after outputs.kdl: it applies when
+// outputs.kdl has no block for eDP-1, and a saved block takes its place.
+output "eDP-1" {
+    scale 2
+}
+
+// Gaps, borders and column width (Omarchy looknfeel.lua).
+// Omarchy gaps_in 5 and gaps_out 10: niri's gaps is the inner gap, and struts add
+// the outer gap on top of it.
+layout {
+    gaps 5
+
+    struts {
+        left 5
+        right 5
+        top 5
+        bottom 5
+    }
+
+    // Omarchy scrolling column_width 0.49.
+    default-column-width {
+        proportion 0.49
+    }
+
+    // Omarchy border_size 2. Enabling the border in an included file needs "on".
+    border {
+        on
+        width 2
+    }
+
+    focus-ring {
+        off
+    }
+}
+
+// Colours for the border. This include comes after the layout above, so its
+// colours replace niri's defaults. Missing file means niri's defaults.
+include optional=true "~/.config/mercury/theme/niri.kdl"
+
+// Omarchy hides the pointer while typing (hide_on_key_press).
+cursor {
+    hide-when-typing
+}
+
+// Window and workspace animations. Written by mercury-niri-animations (on or off).
+include optional=true "~/.config/mercury/niri/animations.kdl"
+
+// Window rules (Omarchy windows.lua, apps.lua). Floating windows for password
+// managers, Inkscape file pickers and LocalSend. Other Omarchy rules are gaming,
+// Hyprland-only or the Omarchy share menu, and are not ported.
+window-rule {
+    match app-id=r#"^(1[pP]assword|com\.onepassword\.OnePassword)$"#
+    match app-id=r#"^[bB]itwarden$"#
+    open-floating true
+}
+
+window-rule {
+    match app-id=r#"^org\.inkscape\.Inkscape$"# title=r#"^Select file to (import|open|save to|save a copy to)$"#
+    open-floating true
+}
+
+window-rule {
+    match app-id=r#"^(org\.localsend\.)?localsend(_app)?$"#
+    open-floating true
+}
+
+// Binds. Each line has hotkey-overlay-title, which the keybindings menu reads.
+// Shell and menu keys call the Mercury IPC: qs -c mercury ipc call <target> <fn>.
+// Apps call mercury-default-app-* (system-apps owner).
+binds {
+    // Launcher and menus
+    Super+Space hotkey-overlay-title="Launcher" { spawn "qs" "-c" "mercury" "ipc" "call" "launcher" "toggle"; }
+    Super+Alt+Space hotkey-overlay-title="App grid" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "grid"; }
+    Super+K hotkey-overlay-title="Keybindings" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "keybindings"; }
+    Super+Escape hotkey-overlay-title="System menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "system"; }
+    Super+Ctrl+L hotkey-overlay-title="Lock screen" { spawn "qs" "-c" "mercury" "ipc" "call" "lock" "lock"; }
+
+    // Panels from the overlays (Omarchy: clipboard, reminders and emoji keys)
+    Super+Ctrl+V hotkey-overlay-title="Clipboard history" { spawn "qs" "-c" "mercury" "ipc" "call" "clipboard" "toggle"; }
+    Super+Ctrl+R hotkey-overlay-title="Reminders" { spawn "qs" "-c" "mercury" "ipc" "call" "reminders" "toggle"; }
+    Super+Ctrl+E hotkey-overlay-title="Emoji picker" { spawn "qs" "-c" "mercury" "ipc" "call" "emoji" "toggle"; }
+
+    // Screenshots. Super+Ctrl+C opens the capture menu (manual chapter 07). Super+Ctrl+Alt+C
+    // and Print take a region shot straight away.
+    Super+Ctrl+C hotkey-overlay-title="Capture menu" { spawn "qs" "-c" "mercury" "ipc" "call" "capture" "openMenu"; }
+    Super+Ctrl+Alt+C hotkey-overlay-title="Screenshot (region, no menu)" { spawn "qs" "-c" "mercury" "ipc" "call" "capture" "screenshot" "region"; }
+    Print hotkey-overlay-title="Screenshot" { spawn "qs" "-c" "mercury" "ipc" "call" "capture" "screenshot" "region"; }
+
+    // Volume and brightness (the OSD performs the change, then shows itself)
+    XF86AudioRaiseVolume allow-when-locked=true hotkey-overlay-title="Volume up" { spawn "qs" "-c" "mercury" "ipc" "call" "osd" "volume" "up"; }
+    XF86AudioLowerVolume allow-when-locked=true hotkey-overlay-title="Volume down" { spawn "qs" "-c" "mercury" "ipc" "call" "osd" "volume" "down"; }
+    XF86AudioMute allow-when-locked=true hotkey-overlay-title="Mute" { spawn "qs" "-c" "mercury" "ipc" "call" "osd" "volume" "mute"; }
+    XF86MonBrightnessUp allow-when-locked=true hotkey-overlay-title="Brightness up" { spawn "qs" "-c" "mercury" "ipc" "call" "osd" "brightness" "up"; }
+    XF86MonBrightnessDown allow-when-locked=true hotkey-overlay-title="Brightness down" { spawn "qs" "-c" "mercury" "ipc" "call" "osd" "brightness" "down"; }
+
+    // Apps (Omarchy's Super+Return and Super+Shift keys)
+    Super+Return hotkey-overlay-title="Terminal" { spawn "mercury-default-app-terminal"; }
+    Super+Shift+Return hotkey-overlay-title="Browser" { spawn "mercury-default-app-browser"; }
+    Super+Shift+B hotkey-overlay-title="Browser" { spawn "mercury-default-app-browser"; }
+    Super+Shift+N hotkey-overlay-title="Editor" { spawn "mercury-default-app-editor"; }
+
+    // Windows (niri actions)
+    Super+W hotkey-overlay-title="Close window" { close-window; }
+    Super+F hotkey-overlay-title="Full screen" { fullscreen-window; }
+    Super+Alt+F hotkey-overlay-title="Full width" { maximize-column; }
+    Super+Ctrl+F hotkey-overlay-title="Full screen inside window" { toggle-windowed-fullscreen; }
+    Super+T hotkey-overlay-title="Toggle floating" { toggle-window-floating; }
+    Ctrl+Alt+Delete hotkey-overlay-title="Close all windows" { spawn "mercury-niri-close-all"; }
+
+    // Focus between columns and windows (Omarchy's arrow keys)
+    Super+Left hotkey-overlay-title="Focus left" { focus-column-left; }
+    Super+Right hotkey-overlay-title="Focus right" { focus-column-right; }
+    Super+Up hotkey-overlay-title="Focus window up" { focus-window-up; }
+    Super+Down hotkey-overlay-title="Focus window down" { focus-window-down; }
+
+    // Workspaces: each output has its own, numbered from 1
+    Super+1 hotkey-overlay-title="Workspace 1" { focus-workspace 1; }
+    Super+2 hotkey-overlay-title="Workspace 2" { focus-workspace 2; }
+    Super+3 hotkey-overlay-title="Workspace 3" { focus-workspace 3; }
+    Super+4 hotkey-overlay-title="Workspace 4" { focus-workspace 4; }
+    Super+5 hotkey-overlay-title="Workspace 5" { focus-workspace 5; }
+    Super+6 hotkey-overlay-title="Workspace 6" { focus-workspace 6; }
+    Super+7 hotkey-overlay-title="Workspace 7" { focus-workspace 7; }
+    Super+8 hotkey-overlay-title="Workspace 8" { focus-workspace 8; }
+    Super+9 hotkey-overlay-title="Workspace 9" { focus-workspace 9; }
+    Super+0 hotkey-overlay-title="Workspace 10" { focus-workspace 10; }
+    Super+Shift+1 hotkey-overlay-title="Move window to workspace 1" { move-window-to-workspace 1; }
+    Super+Shift+2 hotkey-overlay-title="Move window to workspace 2" { move-window-to-workspace 2; }
+    Super+Shift+3 hotkey-overlay-title="Move window to workspace 3" { move-window-to-workspace 3; }
+    Super+Shift+4 hotkey-overlay-title="Move window to workspace 4" { move-window-to-workspace 4; }
+    Super+Shift+5 hotkey-overlay-title="Move window to workspace 5" { move-window-to-workspace 5; }
+    Super+Shift+6 hotkey-overlay-title="Move window to workspace 6" { move-window-to-workspace 6; }
+    Super+Shift+7 hotkey-overlay-title="Move window to workspace 7" { move-window-to-workspace 7; }
+    Super+Shift+8 hotkey-overlay-title="Move window to workspace 8" { move-window-to-workspace 8; }
+    Super+Shift+9 hotkey-overlay-title="Move window to workspace 9" { move-window-to-workspace 9; }
+    Super+Shift+0 hotkey-overlay-title="Move window to workspace 10" { move-window-to-workspace 10; }
+    Super+Tab hotkey-overlay-title="Next workspace" { focus-workspace-down; }
+    Super+Shift+Tab hotkey-overlay-title="Previous workspace" { focus-workspace-up; }
+    Super+Ctrl+Tab hotkey-overlay-title="Former workspace" { focus-workspace-previous; }
+}

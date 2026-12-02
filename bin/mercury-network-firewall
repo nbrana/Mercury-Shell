@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Firewall (ufw) status, and the commands that set it up the way Omarchy does (chapter 35 and 48).
+# Setting it up needs root, so this prints the commands for you to run. SSH stays closed.
+# Usage: mercury-network-firewall [status | setup | disable]
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-network-firewall [status | setup | disable]" >&2
+  exit 2
+}
+
+status() {
+  if ! command -v ufw >/dev/null 2>&1; then
+    echo "ufw is not installed: sudo pacman -S ufw"
+    return 0
+  fi
+  local enabled="unknown" conf=/etc/ufw/ufw.conf
+  if [[ -r $conf ]]; then
+    enabled=$(sed -n 's/^ENABLED=//p' "$conf" | tail -n 1)
+  fi
+  echo "ufw service: $(systemctl is-enabled ufw 2>/dev/null || echo unknown)"
+  echo "ufw.conf ENABLED: ${enabled:-unknown}"
+  echo "Rules need root to read. Run: sudo ufw status verbose"
+}
+
+setup() {
+  cat <<'CMD'
+To set up the firewall the way Omarchy does, run these yourself (they need root):
+  sudo pacman -S --needed ufw
+  sudo ufw default deny incoming
+  sudo ufw default allow outgoing
+  sudo ufw allow 53317/udp comment 'LocalSend'
+  sudo ufw allow 53317/tcp comment 'LocalSend'
+  sudo ufw allow 5353/udp comment 'mDNS'
+  sudo sed -i 's/^ENABLED=.*/ENABLED=yes/' /etc/ufw/ufw.conf
+  sudo systemctl enable --now ufw
+
+Only if you run Docker, let containers reach the host DNS resolver:
+  sudo ufw allow in proto udp from 172.16.0.0/12 to 172.17.0.1 port 53 comment 'allow-docker-dns'
+  sudo ufw allow in proto udp from 192.168.0.0/16 to 172.17.0.1 port 53 comment 'allow-docker-dns'
+  sudo pacman -S --needed ufw-docker && sudo ufw-docker install
+
+SSH is not opened. Turn it on by hand if you need it, with key-only logins.
+CMD
+}
+
+disable() {
+  echo "To turn the firewall off, run this yourself (it needs root):"
+  echo "  sudo ufw disable"
+}
+
+case "${1:-status}" in
+  status) (( $# <= 1 )) || usage; status ;;
+  setup) setup ;;
+  disable) disable ;;
+  *) usage ;;
+esac

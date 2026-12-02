@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# FIDO2 security key for sudo and polkit (pam_u2f). Covers sudo and system prompts, not the lock screen,
+# as in Omarchy. Status is read-only. Setup needs root, so this prints the commands for you to run.
+# Usage: mercury-security-fido2 [status | setup]
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-security-fido2 [status | setup]" >&2
+  exit 2
+}
+
+status() {
+  local pkg="not installed" registered="no" sudo_pam="no" key="not detected"
+  if pacman -Q pam-u2f >/dev/null 2>&1; then
+    pkg="installed"
+  fi
+  if [[ -f /etc/fido2/fido2 ]]; then
+    registered="yes (/etc/fido2/fido2)"
+  fi
+  if grep -q pam_u2f.so /etc/pam.d/sudo 2>/dev/null; then
+    sudo_pam="yes"
+  fi
+  if command -v fido2-token >/dev/null 2>&1 && [[ -n $(fido2-token -L 2>/dev/null || true) ]]; then
+    key="detected"
+  fi
+  echo "pam-u2f package: $pkg"
+  echo "Registered key:  $registered"
+  echo "PAM sudo:        $sudo_pam"
+  echo "Key plugged in:  $key"
+}
+
+setup() {
+  cat <<'CMD'
+To set up a FIDO2 key for sudo, plug the key in and run these yourself (they need root):
+  sudo pacman -S --needed libfido2 pam-u2f
+  sudo install -d -m 755 -o root -g root /etc/fido2
+  pamu2fcfg | sudo tee /etc/fido2/fido2 >/dev/null        # touch the key when it blinks
+  sudo chmod 644 /etc/fido2/fido2
+Then put the key first in the sudo and polkit PAM stacks (skip a file that does not exist):
+  grep -q pam_u2f.so /etc/pam.d/sudo || sudo sed -i '1i auth    sufficient pam_u2f.so cue authfile=/etc/fido2/fido2' /etc/pam.d/sudo
+  [ -f /etc/pam.d/polkit-1 ] && { grep -q pam_u2f.so /etc/pam.d/polkit-1 || sudo sed -i '1i auth    sufficient pam_u2f.so cue authfile=/etc/fido2/fido2' /etc/pam.d/polkit-1; }
+Test with: sudo -k && sudo true
+
+To remove it: sudo rm -f /etc/fido2/fido2, then delete the pam_u2f.so line from /etc/pam.d/sudo and /etc/pam.d/polkit-1.
+CMD
+}
+
+case "${1:-status}" in
+  status) status ;;
+  setup) setup ;;
+  *) usage ;;
+esac

@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Power profiles through power-profiles-daemon, remembered separately for AC and battery.
+# Port of omarchy-powerprofiles-list, -set and -init. Omarchy's root "floor" service is not ported.
+# Usage: mercury-power-profile [status | list | set <ac|battery|autodetect> [power-saver|balanced|performance] | apply]
+#   set ac performance      remember performance on AC and switch to it when on AC
+#   set autodetect          switch to the profile remembered for the current power source
+#   apply                   the same as set autodetect; run at login so the profile follows the power source
+set -euo pipefail
+
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/mercury/powerprofiles"
+
+usage() {
+  echo "Usage: mercury-power-profile [status | list | set <ac|battery|autodetect> [profile] | apply]" >&2
+  exit 2
+}
+
+if ! command -v powerprofilesctl >/dev/null 2>&1; then
+  echo "powerprofilesctl is missing. Install power-profiles-daemon: sudo pacman -S power-profiles-daemon" >&2
+  exit 1
+fi
+
+# Names of the profiles the daemon offers, in order. Lines look like "* balanced:" or "  power-saver:".
+available() {
+  powerprofilesctl list 2>/dev/null | sed -n 's/^[* ]*\([a-z0-9-]*\):$/\1/p'
+}
+
+active() {
+  powerprofilesctl get 2>/dev/null || true
+}
+
+# ac or battery, from UPower's OnBattery property. busctl prints: b true
+power_source() {
+  if [[ $(busctl get-property org.freedesktop.UPower /org/freedesktop/UPower org.freedesktop.UPower OnBattery 2>/dev/null) == "b true" ]]; then
+    echo battery
+  else
+    echo ac
+  fi
+}
+
+profile_available() {
+  local name
+  while IFS= read -r name; do
+    [[ $name == "$1" ]] && return 0
+  done < <(available)
+  return 1
+}
+
+remembered() {
+  local file="$state_dir/$1"
+  if [[ -r $file ]]; then
+    cat "$file"
+  fi
+}
+
+status() {
+  local source saved
+  source=$(power_source)
+  echo "Active:      $(active)"
+  echo "Power source: $source"
+  for kind in ac battery; do
+    saved=$(remembered "$kind")
+    echo "Remembered ($kind): ${saved:-not set}"
+  done
+}
+
+list() {
+  local name current
+  current=$(active)
+  while IFS= read -r name; do
+    if [[ $name == "$current" ]]; then
+      echo "* $name"
+    else
+      echo "  $name"
+    fi
+  done < <(available)
+}
+
+set_profile() {
+  local action=$1 requested=${2:-} kind profile
+
+  case "$action" in
+    autodetect) kind=$(power_source) ;;
+    ac | battery) kind=$action ;;
+    *) usage ;;
+  esac
+
+  if [[ -n $requested ]]; then
+    case "$requested" in
+      power-saver | balanced | performance) ;;
+      *) echo "Unknown profile: $requested (use power-saver, balanced or performance)" >&2; exit 2 ;;
+    esac
+    if ! profile_available "$requested"; then
+      echo "Power profile is not available on this machine: $requested" >&2
+      exit 1
+    fi
+    profile=$requested
+  else
+    profile=$(remembered "$kind")
+  fi
+
+  if [[ -z ${profile:-} ]] || ! profile_available "$profile"; then
+    if [[ $kind == ac ]] && profile_available performance; then
+      profile=performance
+    else
+      profile=balanced
+    fi
+  fi
+
+  powerprofilesctl set "$profile"
+
+  if [[ -n $requested ]]; then
+    mkdir -p "$state_dir"
+    printf '%s\n' "$requested" >"$state_dir/$kind"
+  fi
+  echo "Power profile: $profile ($kind)"
+}
+
+case "${1:-status}" in
+  status) status ;;
+  list) list ;;
+  set)
+    (( $# >= 2 && $# <= 3 )) || usage
+    set_profile "$2" "${3:-}"
+    ;;
+  apply) set_profile autodetect ;;
+  *) usage ;;
+esac
