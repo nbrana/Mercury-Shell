@@ -5,6 +5,7 @@
 #   c. niri: ~/.config/mercury/niri/mercury.kdl -> niri/mercury.kdl, and one include line
 #      for it at the end of ~/.config/niri/config.kdl
 #   d. ~/.config/mercury/{theme,niri} and ~/.local/state/mercury
+#   e. ~/.config/environment.d/50-mercury.conf: ~/.local/bin on PATH for the desktop session
 # Nothing is deleted. A real file or directory that is not already our link is moved to
 # NAME.mercury-bak-STAMP before a link replaces it, and config.kdl is copied to a backup
 # before the include line is added. Installs no packages and uses no sudo.
@@ -21,7 +22,8 @@ Links Mercury Shell into place and adds its niri include. Safe to run again.
   --help      show this help
 
 Steps: quickshell config link, bin/mercury-* links in ~/.local/bin, niri include
-(~/.config/niri/config.kdl), and the ~/.config/mercury and state directories.
+(~/.config/niri/config.kdl), the ~/.config/mercury and state directories, and the
+desktop session PATH (~/.config/environment.d/50-mercury.conf).
 EOF
 }
 
@@ -95,6 +97,24 @@ ensure_file() {
   fi
 }
 
+# Write a generated file with exactly this text. Left alone when it already matches; a
+# different file is moved aside first.
+ensure_text() {
+  local path="$1" text="$2"
+  if [[ -f $path ]] && [[ $(cat -- "$path") == "$text" ]]; then
+    say "  ok: $path"
+    return 0
+  fi
+  if [[ -e $path || -L $path ]]; then
+    backup "$path"
+  fi
+  say "  write $path"
+  act mkdir -p -- "$(dirname -- "$path")"
+  if ((!DRY)); then
+    printf '%s\n' "$text" >"$path"
+  fi
+}
+
 # Preflight: the repo pieces we link must exist, and the tools should be there.
 if [[ ! -d $REPO/shell ]]; then
   echo "mercury-install: $REPO/shell is missing" >&2
@@ -129,7 +149,7 @@ command -v qs >/dev/null 2>&1 || say "  warning: qs (quickshell, extra) is not o
 command -v jq >/dev/null 2>&1 || say "  warning: jq (extra) is not installed; the monitor and close-all helpers need it"
 case ":$PATH:" in
   *":$BIN:"*) ;;
-  *) say "  warning: $BIN is not on PATH; niri binds call mercury-* commands from there" ;;
+  *) say "  note: $BIN is not on PATH in this shell. Step e puts it on the desktop session's PATH." ;;
 esac
 
 say "a. Quickshell config"
@@ -170,6 +190,15 @@ fi
 
 say "d. State directory"
 act mkdir -p -- "$HOME/.local/state/mercury"
+
+# The niri binds run mercury-* by name, and a session started from a login manager does not
+# read ~/.bashrc. systemd reads environment.d when the user session starts, so this takes
+# effect at the next login.
+say "e. Desktop session PATH"
+ensure_text "$CONF/environment.d/50-mercury.conf" '# Mercury: put ~/.local/bin on PATH for the desktop session. The niri binds run the
+# mercury-* commands from there. systemd reads this when the user session starts, so it
+# takes effect at the next login.
+PATH=$HOME/.local/bin:${PATH}'
 
 if ((DRY)); then
   say "Dry run finished. Nothing was changed."
