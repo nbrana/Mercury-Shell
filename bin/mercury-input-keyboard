@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# mercury-input-keyboard: keyboard layouts for niri, saved into input.kdl through
+# mercury-input-apply (the Setup menu's keyboard layout rows call this).
+#   layouts <l1,l2,...> [variants]   e.g. "us,de" ",nodeadkeys". Switch between them with
+#                                    Super+I / Super+Shift+I or the bar's layout widget.
+#   options <xkb-options>            e.g. "grp:alt_shift_toggle,compose:ralt"; "" clears
+#   reset                            back to the system keymap (systemd-localed)
+#   status                           prints layout=, variant= and options= lines
+#   list                             the layouts xkb knows (needs xkeyboard-config)
+# Usage: mercury-input-keyboard [--dry-run] layouts <layouts> [variants] | options <opts> | reset
+#        mercury-input-keyboard status | list
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-input-keyboard [--dry-run] layouts <l1,l2> [variants] | options <opts> | reset" >&2
+  echo "       mercury-input-keyboard status | list" >&2
+  exit 2
+}
+
+here=$(dirname "$(readlink -f "$0")")
+apply="$here/mercury-input-apply"
+
+dry_run=()
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=(--dry-run)
+  shift
+fi
+
+name_ok() { [[ $1 =~ ^[A-Za-z0-9_,:()+.-]*$ ]]; }
+
+case "${1:-}" in
+  status)
+    (($# == 1)) || usage
+    echo "layout=$("$apply" get xkb_layout)"
+    echo "variant=$("$apply" get xkb_variant)"
+    echo "options=$("$apply" get xkb_options)"
+    ;;
+  list)
+    (($# == 1)) || usage
+    lst=/usr/share/X11/xkb/rules/evdev.lst
+    if [[ ! -r $lst ]]; then
+      echo "mercury-input-keyboard: $lst is missing (install xkeyboard-config)" >&2
+      exit 1
+    fi
+    awk '/^! layout/ { on = 1; next } /^!/ { on = 0 } on && NF { print }' "$lst"
+    ;;
+  layouts)
+    (($# == 2 || $# == 3)) || usage
+    layouts="$2"
+    variants="${3:-}"
+    [[ -n $layouts ]] || usage
+    if ! name_ok "$layouts" || ! name_ok "$variants"; then
+      echo "mercury-input-keyboard: layouts and variants are xkb names separated by commas" >&2
+      exit 2
+    fi
+    "$apply" set "${dry_run[@]}" xkb_layout "$layouts"
+    "$apply" set "${dry_run[@]}" xkb_variant "$variants"
+    ;;
+  options)
+    (($# == 2)) || usage
+    name_ok "$2" || {
+      echo "mercury-input-keyboard: options are xkb option names separated by commas" >&2
+      exit 2
+    }
+    "$apply" set "${dry_run[@]}" xkb_options "$2"
+    ;;
+  reset)
+    (($# == 1)) || usage
+    "$apply" set "${dry_run[@]}" xkb_layout ""
+    "$apply" set "${dry_run[@]}" xkb_variant ""
+    "$apply" set "${dry_run[@]}" xkb_options ""
+    ;;
+  *) usage ;;
+esac

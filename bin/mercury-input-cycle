@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# mercury-input-cycle: Super+I / Super+Shift+I. With fcitx5 running and more than one input
+# method group, moves to the next (or previous) group, as Omarchy's input-method cycle does;
+# otherwise switches niri's keyboard layout. fcitx5 is asked over D-Bus and never started.
+# Usage: mercury-input-cycle [next|back]
+set -euo pipefail
+
+direction=${1:-next}
+[[ $# -le 1 && ($direction == next || $direction == back) ]] || {
+  echo "Usage: mercury-input-cycle [next|back]" >&2
+  exit 2
+}
+
+fcitx() {
+  busctl --user --auto-start=no --json=short call org.fcitx.Fcitx5 /controller \
+    org.fcitx.Fcitx.Controller1 "$@" 2>/dev/null
+}
+
+if command -v busctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 &&
+  groups_json=$(fcitx InputMethodGroups) && current_json=$(fcitx CurrentInputMethodGroup); then
+  mapfile -t groups < <(jq -r '.data[0][]' <<<"$groups_json")
+  current=$(jq -r '.data[0]' <<<"$current_json")
+  if ((${#groups[@]} > 1)); then
+    at=0
+    for i in "${!groups[@]}"; do
+      [[ ${groups[$i]} == "$current" ]] && at=$i
+    done
+    if [[ $direction == next ]]; then
+      at=$(((at + 1) % ${#groups[@]}))
+    else
+      at=$(((at - 1 + ${#groups[@]}) % ${#groups[@]}))
+    fi
+    fcitx SwitchInputMethodGroup s "${groups[$at]}" >/dev/null
+    exit 0
+  fi
+fi
+
+if [[ $direction == next ]]; then
+  exec niri msg action switch-layout next
+else
+  exec niri msg action switch-layout prev
+fi

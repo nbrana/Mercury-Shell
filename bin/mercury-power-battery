@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
 # Battery charge limit through UPower (the 80% cap). Port of omarchy-battery-limit without its shell
-# notification. "Charge to 100% once" is not ported: it needs a timer or the shell to re-enable the cap.
-# Usage: mercury-power-battery [status | on | off | toggle]
+# notification. "Charge to 100% once" lives in the shell (Services/Battery.qml): it runs "off", then
+# "on" again once the battery is full or unplugged.
+# Usage: mercury-power-battery [--dry-run] [status | on | off | toggle]
+#   status prints "Charge limit: on|off|mixed|unsupported" and, when known, "End threshold: N%".
 set -euo pipefail
 
 usage() {
-  echo "Usage: mercury-power-battery [status | on | off | toggle]" >&2
+  echo "Usage: mercury-power-battery [--dry-run] [status | on | off | toggle]" >&2
   exit 2
 }
+
+dry_run=false
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=true
+  shift
+fi
+(( $# <= 1 )) || usage
 
 # Reads one UPower device property and prints its value without busctl's type prefix.
 upower_prop() {
@@ -64,6 +73,10 @@ apply() {
     exit 1
   fi
   for path in "${batteries[@]}"; do
+    if [[ $dry_run == true ]]; then
+      echo "would run: busctl call org.freedesktop.UPower $path org.freedesktop.UPower.Device EnableChargeThreshold b $want"
+      continue
+    fi
     busctl call org.freedesktop.UPower "$path" org.freedesktop.UPower.Device EnableChargeThreshold b "$want" >/dev/null
     actual=$(upower_prop "$path" ChargeThresholdEnabled || echo "")
     if [[ $actual != "$want" ]]; then
@@ -72,7 +85,7 @@ apply() {
       exit 1
     fi
   done
-  echo "Charge limit $([[ $want == true ]] && echo on || echo off)."
+  [[ $dry_run == true ]] || echo "Charge limit $([[ $want == true ]] && echo on || echo off)."
 }
 
 case "${1:-status}" in

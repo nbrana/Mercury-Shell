@@ -1,0 +1,334 @@
+#!/usr/bin/env bash
+# Webcam picture controls for the camera panel, through v4l2-ctl (v4l-utils). Omarchy tunes a
+# software relay instead; Mercury drives the camera's own V4L2 controls (brightness, contrast,
+# saturation, gamma, white balance, exposure, ...), saves the ones you change per camera,
+# and puts them back the next time that camera starts streaming (cameras forget them when
+# they are unplugged or the machine sleeps).
+#
+# Usage:
+#   mercury-camera-ctl active                 JSON {"device","name","key"} of the capture device an
+#                                             app has open, or {} when none is streaming
+#   mercury-camera-ctl list                   JSON [{"device","name","key","active"}] capture devices
+#   mercury-camera-ctl status [--device D]    JSON {"device","name","key","active","saved",
+#                                             "format","controls":[{name,label,type,min,max,step,
+#                                             default,value,inactive,readOnly,menu:[{value,label}]}]}
+#   mercury-camera-ctl [--dry-run] set --device D <name>=<value> [...]   set and save
+#   mercury-camera-ctl [--dry-run] reset --device D [<name> ...]         back to the defaults
+#   mercury-camera-ctl [--dry-run] apply [--device D]                    re-apply the saved values
+# Without --device, status and apply use the active camera, else the first one. Saved values
+# live in ~/.config/mercury/camera/<key>.conf ("name=value" lines).
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'EOF'
+Usage: mercury-camera-ctl active | list | status [--device D]
+       mercury-camera-ctl [--dry-run] set --device D <name>=<value> [...]
+       mercury-camera-ctl [--dry-run] reset --device D [<name> ...]
+       mercury-camera-ctl [--dry-run] apply [--device D]
+EOF
+  exit 2
+}
+
+dry_run=false
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=true
+  shift
+fi
+(( $# >= 1 )) || usage
+cmd=$1
+shift
+
+save_dir="${XDG_CONFIG_HOME:-$HOME/.config}/mercury/camera"
+
+command -v jq >/dev/null 2>&1 || { echo "mercury-camera-ctl: needs jq" >&2; exit 1; }
+has_v4l2() { command -v v4l2-ctl >/dev/null 2>&1; }
+
+# Controls worth showing, in this order; any other adjustable control follows.
+ORDER="brightness contrast saturation gamma hue sharpness white_balance_automatic white_balance_temperature auto_exposure exposure_time_absolute exposure_dynamic_framerate gain backlight_compensation power_line_frequency focus_automatic_continuous focus_absolute zoom_absolute pan_absolute tilt_absolute"
+
+device_arg=""
+parse_device() {
+  if (( $# >= 2 )) && [[ $1 == --device ]]; then
+    device_arg=$2
+    [[ $device_arg =~ ^/dev/video[0-9]+$ ]] || usage
+    return 0
+  fi
+  return 1
+}
+
+# The kernel's name for the node; "HP Camera: HP Camera" reads as "HP Camera".
+node_name() {
+  local n=${1##*/} name
+  name=$(cat "/sys/class/video4linux/$n/name" 2>/dev/null || echo "$n")
+  if [[ $name == *": "* && ${name%%: *} == "${name#*: }" ]]; then
+    name=${name%%: *}
+  fi
+  echo "$name"
+}
+
+# A stable key for the saved file: the device name with anything odd replaced.
+node_key() {
+  node_name "$1" | tr -c 'A-Za-z0-9._-' '_' | sed 's/_*$//'
+}
+
+# Capture nodes only (UVC also makes metadata nodes).
+is_capture() {
+  has_v4l2 || return 1
+  LC_ALL=C v4l2-ctl -d "$1" --info 2>/dev/null | awk '
+    /Device Caps/ { caps = 1; next }
+    caps && /^\t\t/ { if ($0 ~ /Video Capture/) found = 1; next }
+    caps { caps = 0 }
+    END { exit !found }'
+}
+
+capture_nodes() {
+  local d
+  for d in /dev/video[0-9]*; do
+    [[ -e $d ]] || continue
+    is_capture "$d" && echo "$d"
+  done
+}
+
+# Video nodes some process of ours has open (other users' are invisible without root, and a
+# camera is nearly always opened by the desktop user). v4l2-ctl itself does not count.
+open_nodes() {
+  local dir link pid
+  find /proc/[0-9]*/fd -maxdepth 1 -lname '/dev/video*' -printf '%h %l\n' 2>/dev/null |
+    while read -r dir link; do
+      pid=${dir#/proc/}
+      pid=${pid%%/*}
+      [[ $(cat "/proc/$pid/comm" 2>/dev/null) == v4l2-ctl ]] && continue
+      echo "$link"
+    done | sort -u
+}
+
+active_node() {
+  local d
+  while IFS= read -r d; do
+    [[ -n $d ]] || continue
+    if is_capture "$d"; then
+      echo "$d"
+      return 0
+    fi
+  done < <(open_nodes)
+  return 1
+}
+
+pick_device() {
+  if [[ -n $device_arg ]]; then
+    echo "$device_arg"
+    return 0
+  fi
+  active_node || capture_nodes | head -n 1
+}
+
+# v4l2-ctl --list-ctrls-menus as JSON controls, in ORDER first.
+controls_json() {
+  local dev=$1
+  LC_ALL=C v4l2-ctl -d "$dev" --list-ctrls-menus 2>/dev/null | awk -v order="$ORDER" '
+    function flush() {
+      if (name == "") return
+      out[name] = sprintf("{\"name\":\"%s\",\"type\":\"%s\",\"min\":%s,\"max\":%s,\"step\":%s,\"default\":%s,\"value\":%s,\"inactive\":%s,\"readOnly\":%s,\"menu\":[%s]}",
+        name, type, min, max, step, def, val, inactive, ro, menu)
+      names[++count] = name
+      name = ""
+    }
+    function field(key,   re, m) {
+      if (match($0, key "=-?[0-9]+")) return substr($0, RSTART + length(key) + 1, RLENGTH - length(key) - 1)
+      return ""
+    }
+    /^[[:space:]]+[a-z0-9_]+ 0x[0-9a-f]+ \(/ {
+      flush()
+      name = $1
+      type = $3; gsub(/[()]/, "", type)
+      if (type != "int" && type != "bool" && type != "menu") { name = ""; next }
+      min = field("min"); max = field("max"); step = field("step"); def = field("default"); val = field("value")
+      if (type == "bool") { min = 0; max = 1; step = 1 }
+      if (min == "") min = 0
+      if (max == "") max = 0
+      if (step == "") step = 1
+      if (def == "") def = val
+      if (val == "") { name = ""; next }
+      inactive = ($0 ~ /flags=.*inactive/) ? "true" : "false"
+      ro = ($0 ~ /flags=.*read-only/) ? "true" : "false"
+      menu = ""
+      next
+    }
+    name != "" && /^[[:space:]]+[0-9]+: / {
+      item = $0
+      sub(/^[[:space:]]+/, "", item)
+      v = item; sub(/:.*/, "", v)
+      label = item; sub(/^[0-9]+: /, "", label)
+      gsub(/\\/, "\\\\", label); gsub(/"/, "\\\"", label)
+      menu = menu (menu == "" ? "" : ",") sprintf("{\"value\":%s,\"label\":\"%s\"}", v, label)
+      next
+    }
+    END {
+      flush()
+      n = split(order, want, " ")
+      sep = ""
+      printf "["
+      for (i = 1; i <= n; i++) if (want[i] in out) { printf "%s%s", sep, out[want[i]]; sep = ","; used[want[i]] = 1 }
+      for (i = 1; i <= count; i++) if (!(names[i] in used)) { printf "%s%s", sep, out[names[i]]; sep = "," }
+      printf "]\n"
+    }'
+}
+
+saved_file() {
+  echo "$save_dir/$(node_key "$1").conf"
+}
+
+# save_values <device> <name=value>...: merge into the saved file.
+save_values() {
+  local dev=$1 file tmp kv
+  shift
+  file=$(saved_file "$dev")
+  if [[ $dry_run == true ]]; then
+    echo "would save to $file: $*"
+    return 0
+  fi
+  mkdir -p -- "$save_dir"
+  [[ -f $file ]] || : >"$file"
+  tmp=$(mktemp "$file.XXXXXX")
+  cp -- "$file" "$tmp"
+  for kv in "$@"; do
+    awk -F= -v k="${kv%%=*}" '$1 != k' "$tmp" >"$tmp.n" && mv -f "$tmp.n" "$tmp"
+    printf '%s\n' "$kv" >>"$tmp"
+  done
+  mv -f "$tmp" "$file"
+}
+
+unsave() {
+  local dev=$1 file
+  shift
+  file=$(saved_file "$dev")
+  [[ -f $file ]] || return 0
+  if [[ $dry_run == true ]]; then
+    echo "would forget in $file: ${*:-everything}"
+    return 0
+  fi
+  if (( $# == 0 )); then
+    rm -f -- "$file"
+    return 0
+  fi
+  local name
+  for name in "$@"; do
+    awk -F= -v k="$name" '$1 != k' "$file" >"$file.n" && mv -f "$file.n" "$file"
+  done
+}
+
+v4l2_set() {
+  local dev=$1
+  shift
+  (( $# > 0 )) || return 0
+  local list
+  list=$(IFS=,; echo "$*")
+  if [[ $dry_run == true ]]; then
+    echo "would run: v4l2-ctl -d $dev -c $list"
+  else
+    v4l2-ctl -d "$dev" -c "$list"
+  fi
+}
+
+need_v4l2() {
+  has_v4l2 || { echo "mercury-camera-ctl: install v4l-utils (v4l2-ctl)" >&2; exit 1; }
+}
+
+case "$cmd" in
+  active)
+    (( $# == 0 )) || usage
+    if has_v4l2 && dev=$(active_node); then
+      jq -nc --arg d "$dev" --arg n "$(node_name "$dev")" --arg k "$(node_key "$dev")" '{device: $d, name: $n, key: $k}'
+    else
+      echo "{}"
+    fi
+    ;;
+  list)
+    (( $# == 0 )) || usage
+    need_v4l2
+    act=$(active_node || true)
+    while IFS= read -r dev; do
+      [[ -n $dev ]] || continue
+      jq -nc --arg d "$dev" --arg n "$(node_name "$dev")" --arg k "$(node_key "$dev")" \
+        --argjson a "$([[ $dev == "$act" ]] && echo true || echo false)" \
+        '{device: $d, name: $n, key: $k, active: $a}'
+    done < <(capture_nodes) | jq -sc .
+    ;;
+  status)
+    if (( $# == 2 )); then parse_device "$@" || usage; elif (( $# != 0 )); then usage; fi
+    need_v4l2
+    dev=$(pick_device || true)
+    [[ -n $dev ]] || { echo '{"device":""}'; exit 0; }
+    act=$(active_node || true)
+    fmt=$(LC_ALL=C v4l2-ctl -d "$dev" --get-fmt-video 2>/dev/null | awk -F': *' '/Width\/Height/ { print $2; exit }' | tr -d ' ' || true)
+    saved=false
+    [[ -s $(saved_file "$dev") ]] && saved=true
+    jq -nc --arg d "$dev" --arg n "$(node_name "$dev")" --arg k "$(node_key "$dev")" \
+      --argjson a "$([[ $dev == "$act" ]] && echo true || echo false)" --argjson s "$saved" \
+      --arg f "${fmt:-}" --argjson c "$(controls_json "$dev")" \
+      '{device: $d, name: $n, key: $k, active: $a, saved: $s, format: $f, controls: $c}'
+    ;;
+  set)
+    parse_device "$@" || usage
+    shift 2
+    (( $# >= 1 )) || usage
+    need_v4l2
+    for kv in "$@"; do
+      [[ $kv =~ ^[a-z0-9_]+=-?[0-9]+$ ]] || usage
+    done
+    v4l2_set "$device_arg" "$@"
+    save_values "$device_arg" "$@"
+    ;;
+  reset)
+    parse_device "$@" || usage
+    shift 2
+    need_v4l2
+    for name in "$@"; do
+      [[ $name =~ ^[a-z0-9_]+$ ]] || usage
+    done
+    mapfile -t defaults < <(controls_json "$device_arg" | jq -r --argjson only "$(printf '%s\n' "$@" | jq -R . | jq -sc 'map(select(. != ""))')" '
+      .[] | select(.readOnly | not)
+      | select(($only | length) == 0 or (.name as $n | $only | index($n)))
+      | "\(.name)=\(.default)"')
+    # Automatic modes go first, so the manual values they gate are writable after.
+    ordered=()
+    for kv in "${defaults[@]}"; do
+      case "${kv%%=*}" in
+        *_automatic* | auto_exposure) ordered+=("$kv") ;;
+      esac
+    done
+    for kv in "${defaults[@]}"; do
+      case "${kv%%=*}" in
+        *_automatic* | auto_exposure) ;;
+        *) ordered+=("$kv") ;;
+      esac
+    done
+    for kv in "${ordered[@]}"; do
+      # One at a time: a control gated by an automatic mode refuses, and that is fine.
+      v4l2_set "$device_arg" "$kv" 2>/dev/null || true
+    done
+    unsave "$device_arg" "$@"
+    ;;
+  apply)
+    if (( $# == 2 )); then parse_device "$@" || usage; elif (( $# != 0 )); then usage; fi
+    need_v4l2
+    dev=$(pick_device || true)
+    [[ -n $dev ]] || exit 0
+    file=$(saved_file "$dev")
+    [[ -s $file ]] || exit 0
+    mapfile -t values < <(grep -E '^[a-z0-9_]+=-?[0-9]+$' "$file" || true)
+    first=() rest=()
+    for kv in "${values[@]}"; do
+      case "${kv%%=*}" in
+        *_automatic* | auto_exposure) first+=("$kv") ;;
+        *) rest+=("$kv") ;;
+      esac
+    done
+    for kv in "${first[@]}" "${rest[@]}"; do
+      [[ -n $kv ]] || continue
+      v4l2_set "$dev" "$kv" 2>/dev/null || true
+    done
+    ;;
+  -h | --help) usage ;;
+  *) usage ;;
+esac

@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Install packages from the AUR with yay (yay -S --needed). The first time, yay itself is
+# bootstrapped: git clone https://aur.archlinux.org/yay-bin.git, then makepkg -si in a temporary
+# directory. Packages the official repositories carry are installed with pacman instead, so the
+# repos stay the default. Meant to run in a terminal (menu rows use terminal: true): makepkg and
+# yay ask for the sudo password and show the PKGBUILD review prompts there.
+# Usage: mercury-pkg-aur-add [--dry-run] [--noconfirm] <package>...
+# Exit: 0 installed (or nothing to do), 1 failed, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-pkg-aur-add [--dry-run] [--noconfirm] <package>..." >&2
+  exit 2
+}
+
+dry_run=0
+noconfirm=0
+pkgs=()
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    --noconfirm) noconfirm=1 ;;
+    -*) usage ;;
+    *)
+      [[ $arg =~ ^[A-Za-z0-9@._+-]+$ ]] || { echo "mercury-pkg-aur-add: invalid package name: $arg" >&2; exit 2; }
+      pkgs+=("$arg")
+      ;;
+  esac
+done
+(( ${#pkgs[@]} > 0 )) || usage
+
+if (( EUID == 0 )); then
+  echo "Run this as your user, not root: makepkg refuses to build as root." >&2
+  exit 1
+fi
+
+missing=()
+for p in "${pkgs[@]}"; do
+  pacman -Q -- "$p" >/dev/null 2>&1 || missing+=("$p")
+done
+if (( ${#missing[@]} == 0 )); then
+  echo "Already installed: ${pkgs[*]}"
+  exit 0
+fi
+
+# Official packages go through pacman.
+repo=()
+aur=()
+for p in "${missing[@]}"; do
+  if pacman -Si -- "$p" >/dev/null 2>&1; then repo+=("$p"); else aur+=("$p"); fi
+done
+
+flags=()
+(( noconfirm )) && flags=(--noconfirm)
+
+if (( ${#repo[@]} > 0 )); then
+  if (( dry_run )); then
+    mercury-pkg-add --dry-run "${flags[@]}" "${repo[@]}"
+  else
+    mercury-pkg-add "${flags[@]}" "${repo[@]}"
+  fi
+fi
+(( ${#aur[@]} > 0 )) || exit 0
+
+bootstrap_yay() {
+  echo "yay (the AUR helper) is not installed. Building it from the AUR first."
+  if (( dry_run )); then
+    echo "would run: sudo pacman -S --needed git base-devel"
+    echo "would run: git clone https://aur.archlinux.org/yay-bin.git <tmp>; cd <tmp>; makepkg -si"
+    return 0
+  fi
+  sudo pacman -S --needed git base-devel
+  local tmp
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' RETURN
+  git clone --depth 1 https://aur.archlinux.org/yay-bin.git "$tmp/yay-bin"
+  (cd "$tmp/yay-bin" && makepkg -si "${flags[@]}")
+}
+
+if ! command -v yay >/dev/null 2>&1; then
+  bootstrap_yay
+fi
+
+if (( dry_run )); then
+  echo "would run: yay -S --needed ${flags[*]} ${aur[*]}"
+  exit 0
+fi
+
+echo "Installing from the AUR: ${aur[*]}"
+yay -S --needed "${flags[@]}" -- "${aur[@]}"

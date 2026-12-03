@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# mercury-monitor-internal: turn the built-in laptop display off or on (Super+Ctrl+Delete).
+# Port of omarchy-hyprland-monitor-internal. It uses `niri msg output <name> off|on`, which
+# lasts until niri restarts or the output's block in the config changes; it never turns the
+# panel off when no external display is on, so the desktop always has a screen.
+#   on | off | toggle   change it (a notification says what happened)
+#   recover             turn it back on when it is off and no external display is on
+#   status              prints on, off or none (no built-in display)
+# Usage: mercury-monitor-internal [--dry-run] on|off|toggle|recover|status
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-monitor-internal [--dry-run] on|off|toggle|recover|status" >&2
+  exit 2
+}
+
+for tool in niri jq; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "mercury-monitor-internal: needs $tool" >&2
+    exit 1
+  fi
+done
+
+dry_run=0
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=1
+  shift
+fi
+(($# == 1)) || usage
+
+notify() {
+  if ((dry_run == 0)) && command -v notify-send >/dev/null 2>&1; then
+    notify-send -a Mercury -u low -i video-display "$@" 2>/dev/null || true
+  fi
+  echo "$*"
+}
+
+outputs=$(niri msg -j outputs)
+internal=$(jq -r 'keys[] | select(test("^(eDP|LVDS|DSI)-"))' <<<"$outputs" | head -n 1)
+internal_on=$(jq -r --arg n "$internal" 'if $n != "" and .[$n].logical != null then "yes" else "no" end' <<<"$outputs")
+externals_on=$(jq -r '[to_entries[] | select((.key | test("^(eDP|LVDS|DSI)-") | not) and .value.logical != null)] | length' <<<"$outputs")
+
+run() {
+  if ((dry_run)); then
+    echo "would run: $*"
+  else
+    "$@"
+  fi
+}
+
+turn_on() {
+  [[ -n $internal ]] || { notify "No built-in display"; exit 1; }
+  if [[ $internal_on == yes ]]; then
+    echo "$internal is already on"
+    return
+  fi
+  run niri msg output "$internal" on
+  ((dry_run)) || notify "Laptop display on" "$internal"
+}
+
+turn_off() {
+  [[ -n $internal ]] || { notify "No built-in display"; exit 1; }
+  if [[ $internal_on == no ]]; then
+    echo "$internal is already off"
+    return
+  fi
+  if ((externals_on == 0)); then
+    notify "Laptop display stays on" "It is the only display that is on."
+    exit 1
+  fi
+  run niri msg output "$internal" off
+  ((dry_run)) || notify "Laptop display off" "$internal"
+}
+
+case "$1" in
+  status)
+    if [[ -z $internal ]]; then echo none
+    elif [[ $internal_on == yes ]]; then echo on
+    else echo off
+    fi
+    ;;
+  on) turn_on ;;
+  off) turn_off ;;
+  toggle)
+    if [[ $internal_on == yes ]]; then turn_off; else turn_on; fi
+    ;;
+  recover)
+    if [[ -n $internal && $internal_on == no ]] && ((externals_on == 0)); then
+      run niri msg output "$internal" on
+    fi
+    ;;
+  *) usage ;;
+esac

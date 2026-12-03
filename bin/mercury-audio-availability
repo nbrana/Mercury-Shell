@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Prints whether each PulseAudio sink (or source) has a plugged-in port, one "name<TAB>1|0" line
+# each. A device whose ports are all "not available" (a headset jack with nothing in it) prints 0;
+# a device without ports prints 1. The audio panel hides the 0 ones. Port of
+# omarchy-audio-sink-availability. Read-only.
+# Usage: mercury-audio-availability [sinks | sources]
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-audio-availability [sinks | sources]" >&2
+  exit 2
+}
+
+kind=sinks
+header="Sink #"
+case "${1:-sinks}" in
+  sinks) ;;
+  sources)
+    kind=sources
+    header="Source #"
+    ;;
+  *) usage ;;
+esac
+(( $# <= 1 )) || usage
+
+if ! command -v pactl >/dev/null 2>&1; then
+  echo "mercury-audio-availability: needs pactl (install libpulse)" >&2
+  exit 1
+fi
+
+# pactl translates the listing ("not available" too), so read it in the C locale.
+LC_ALL=C pactl list "$kind" 2>/dev/null | awk -v header="$header" '
+  function emit() {
+    if (name == "") return
+    print name "\t" ((port_count == 0 || available) ? 1 : 0)
+  }
+  index($0, header) == 1 { emit(); name = ""; in_ports = 0; port_count = 0; available = 0; next }
+  /^[[:space:]]*Name:/ { name = $2; next }
+  /^[[:space:]]*Ports:$/ { in_ports = 1; next }
+  in_ports && /^\tActive Port:/ { in_ports = 0; next }
+  in_ports && /^\t\t/ {
+    port_count++
+    if ($0 !~ /not available/) available = 1
+    next
+  }
+  END { emit() }
+' || true

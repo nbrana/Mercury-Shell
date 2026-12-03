@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Install and start a background service Mercury offers in its Install > Service menu.
+# Each one installs the package (official first, AUR through mercury-pkg-aur-add), then enables
+# its systemd unit with sudo, so run it in a terminal.
+#   docker       docker + docker-compose + docker-buildx, docker.socket enabled
+#   tailscale    tailscale, tailscaled enabled
+#   ollama       ollama, ollama enabled
+#   nordvpn      nordvpn-bin (AUR), nordvpnd enabled, your user added to the nordvpn group
+#   dropbox      dropbox (AUR); it runs as your user, so it is started from the app menu
+#   once         once-bin (AUR), once-background enabled, then the ONCE TUI (sudo once)
+#   basecamp     basecamp-cli (AUR), then `basecamp setup` (sign in)
+#   hey          hey-cli (AUR), then `hey setup` (sign in)
+# Usage: mercury-install-service [--dry-run] docker|tailscale|ollama|nordvpn|dropbox|once|basecamp|hey
+# Exit: 0 done (or would be), 1 failed, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-install-service [--dry-run] docker|tailscale|ollama|nordvpn|dropbox|once|basecamp|hey" >&2
+  exit 2
+}
+
+dry_run=0
+name=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    docker | tailscale | ollama | nordvpn | dropbox | once | basecamp | hey) name=$arg ;;
+    *) usage ;;
+  esac
+done
+[[ -n $name ]] || usage
+
+run() {
+  if (( dry_run )); then
+    printf 'would run:'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+case $name in
+  docker)
+    run mercury-pkg-add docker docker-compose docker-buildx
+    run sudo systemctl enable --now docker.socket
+    echo "Docker without sudo: mercury-setup-docker sudoless"
+    ;;
+  tailscale)
+    run mercury-pkg-add tailscale
+    run sudo systemctl enable --now tailscaled
+    echo "Sign in with: sudo tailscale up (or the Tailscale panel)"
+    ;;
+  ollama)
+    run mercury-pkg-add ollama
+    run sudo systemctl enable --now ollama
+    ;;
+  nordvpn)
+    run mercury-pkg-aur-add nordvpn-bin
+    run sudo systemctl enable --now nordvpnd
+    run sudo usermod -aG nordvpn "$USER"
+    echo "Log out and back in for the nordvpn group to apply."
+    ;;
+  dropbox)
+    run mercury-pkg-aur-add dropbox
+    echo "Start Dropbox from the app menu. The Dropbox panel appears once dropbox-cli is installed."
+    ;;
+  once)
+    run mercury-pkg-aur-add once-bin
+    run sudo systemctl enable --now once-background.service
+    run sudo once
+    ;;
+  basecamp | hey)
+    run mercury-pkg-aur-add "$name-cli"
+    run "$name" setup
+    ;;
+esac

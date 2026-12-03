@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# mercury-input-touchpad: turn the touchpad on, off, or toggle it. Port of
+# omarchy-device-touchpad. The choice is saved by mercury-input-apply into input.kdl, so it
+# survives a restart; niri applies it on reload. A notification says which way it went.
+# Usage: mercury-input-touchpad [--dry-run] on|off|toggle|status
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-input-touchpad [--dry-run] on|off|toggle|status" >&2
+  exit 2
+}
+
+here=$(dirname "$(readlink -f "$0")")
+apply="$here/mercury-input-apply"
+
+dry_run=()
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=(--dry-run)
+  shift
+fi
+(($# == 1)) || usage
+
+state=$("$apply" get touchpad)
+state=${state:-on}
+
+case "$1" in
+  status)
+    echo "$state"
+    exit 0
+    ;;
+  on | off) want="$1" ;;
+  toggle) if [[ $state == off ]]; then want=on; else want=off; fi ;;
+  *) usage ;;
+esac
+
+"$apply" set "${dry_run[@]}" touchpad "$want"
+((${#dry_run[@]})) && exit 0
+
+if command -v notify-send >/dev/null 2>&1; then
+  if [[ $want == on ]]; then
+    notify-send -a Mercury -u low -i input-touchpad "Touchpad enabled" 2>/dev/null || true
+  else
+    notify-send -a Mercury -u low -i input-touchpad "Touchpad disabled" 2>/dev/null || true
+  fi
+fi
+echo "touchpad: $want"

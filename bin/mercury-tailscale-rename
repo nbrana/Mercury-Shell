@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Rename a Tailscale connection (login profile). `tailscale set --nickname` only reaches the
+# selected profile, so renaming another one switches to it, renames it and switches back to
+# the profile that was selected before. The switch back always runs; the first failure is
+# what the command reports. Needs the user to be a Tailscale operator
+# (mercury-tailscale-operator) or root.
+#
+# Usage: mercury-tailscale-rename [--dry-run] <profile-id> <nickname>
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-tailscale-rename [--dry-run] <profile-id> <nickname>" >&2
+  exit 2
+}
+
+dry_run=false
+if [[ ${1:-} == --dry-run ]]; then dry_run=true; shift; fi
+(( $# == 2 )) || usage
+id=$1 nickname=$2
+[[ $id =~ ^[A-Za-z0-9._:-]+$ ]] || { echo "Bad profile id: $id" >&2; exit 2; }
+nickname=$(printf '%s' "$nickname" | tr -d '\000-\037' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+[[ -n $nickname ]] || usage
+command -v tailscale >/dev/null 2>&1 || { echo "tailscale is not installed" >&2; exit 1; }
+command -v jq >/dev/null 2>&1 || { echo "jq is missing" >&2; exit 1; }
+
+selected=$(tailscale switch --list --json 2>/dev/null | jq -r '.[]? | select(.selected == true or .Selected == true) | (.id // .ID // "")' | head -n 1 || true)
+
+if [[ $dry_run == true ]]; then
+  if [[ $id == "$selected" ]]; then
+    echo "would run: tailscale set --nickname=$nickname"
+  else
+    echo "would run: tailscale switch $id; tailscale set --nickname=$nickname; tailscale switch ${selected:-<current>}"
+  fi
+  exit 0
+fi
+
+if [[ -z $selected || $id == "$selected" ]]; then
+  tailscale set "--nickname=$nickname"
+  exit
+fi
+
+r=0 s=0
+tailscale switch "$id" >/dev/null || r=$?
+if (( r == 0 )); then tailscale set "--nickname=$nickname" || r=$?; fi
+tailscale switch "$selected" >/dev/null || s=$?
+(( r == 0 )) && r=$s
+exit "$r"

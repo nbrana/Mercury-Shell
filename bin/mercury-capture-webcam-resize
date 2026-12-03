@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Resizes the webcam overlay shown during a screen recording (the floating ffplay window with
+# app id mercury-webcam-overlay, started by mercury-capture-screenrecord --with-webcam). Port of
+# Omarchy's omarchy-capture-webcam-resize, on niri's floating-window actions.
+# Sizes step between small, medium and large, 8:9 portrait, scaled from the output's height.
+# The window is re-anchored to the output's bottom-right corner.
+# Usage: mercury-capture-webcam-resize <smaller|larger|reset|small|medium|large>
+set -euo pipefail
+
+readonly MARGIN=40
+readonly APP=mercury-webcam-overlay
+
+usage() {
+  echo "Usage: mercury-capture-webcam-resize <smaller|larger|reset|small|medium|large>" >&2
+  exit 2
+}
+
+(($# == 1)) || usage
+action=$1
+case $action in
+  smaller | larger | reset | small | medium | large) ;;
+  *) usage ;;
+esac
+
+windows=$(niri msg -j windows 2>/dev/null) || exit 0
+read -r id width ws < <(jq -r --arg a "$APP" \
+  'first(.[] | select(.app_id == $a)) // empty | [.id, (.layout.window_size[0] // 0), .workspace_id] | @tsv' <<<"$windows") || true
+[[ -n ${id:-} && ${width:-0} -gt 0 ]] || exit 0
+
+out=$(niri msg -j workspaces | jq -r --argjson w "$ws" '.[] | select(.id == $w) | .output')
+read -r ox oy ow oh < <(niri msg -j outputs | jq -r --arg o "$out" \
+  '.[$o].logical | [.x, .y, .width, .height] | @tsv')
+[[ ${ow:-0} -gt 0 && ${oh:-0} -gt 0 ]] || exit 0
+
+# A narrow output cannot fit presets scaled from its own height; the large preset is 3/10 of it.
+scale_h=$oh
+avail=$((ow - 2 * MARGIN))
+((scale_h * 3 / 10 > avail)) && scale_h=$((avail * 10 / 3))
+
+small_h=$(((scale_h * 9 + 25) / 50)); small_w=$(((small_h * 8 + 4) / 9))
+medium_h=$(((scale_h + 2) / 4)); medium_w=$(((medium_h * 8 + 4) / 9))
+large_h=$(((scale_h * 27 + 40) / 80)); large_w=$(((large_h * 8 + 4) / 9))
+
+tw=$width
+th=$((width * 9 / 8))
+pick() { tw=$1; th=$2; }
+case $action in
+  small) pick "$small_w" "$small_h" ;;
+  medium | reset) pick "$medium_w" "$medium_h" ;;
+  large) pick "$large_w" "$large_h" ;;
+  smaller)
+    if ((large_w < width)); then pick "$large_w" "$large_h"
+    elif ((medium_w < width)); then pick "$medium_w" "$medium_h"
+    elif ((small_w < width)); then pick "$small_w" "$small_h"
+    fi ;;
+  larger)
+    if ((small_w > width)); then pick "$small_w" "$small_h"
+    elif ((medium_w > width)); then pick "$medium_w" "$medium_h"
+    elif ((large_w > width)); then pick "$large_w" "$large_h"
+    fi ;;
+esac
+
+x=$((ox + ow - tw - MARGIN))
+y=$((oy + oh - th - MARGIN))
+((x < ox + MARGIN)) && x=$((ox + MARGIN))
+((y < oy + MARGIN)) && y=$((oy + MARGIN))
+
+niri msg action set-window-width --id "$id" "$tw" >/dev/null
+niri msg action set-window-height --id "$id" "$th" >/dev/null
+niri msg action move-floating-window --id "$id" -x "$x" -y "$y" >/dev/null

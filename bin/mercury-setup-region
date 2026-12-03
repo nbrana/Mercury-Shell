@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+# Region settings through systemd (localectl and timedatectl; sudo, so run it in a terminal).
+#   languages                 the UTF-8 locales in /etc/locale.gen, one per line (the menu's list)
+#   set-language <locale>     the display language (LANG)
+#   set-formats <locale>      the number, date, time and paper formats (LC_NUMERIC, LC_TIME, ...)
+#   set-timezone <zone>       the time zone (timedatectl set-timezone)
+# Usage: mercury-setup-region [--dry-run] languages | set-language|set-formats|set-timezone <value>
+# Exit: 0 done (or would be), 1 failed or not a known value, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-setup-region [--dry-run] languages" >&2
+  echo "       mercury-setup-region [--dry-run] set-language|set-formats <locale>" >&2
+  echo "       mercury-setup-region [--dry-run] set-timezone <zone>" >&2
+  exit 2
+}
+
+dry_run=0
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    *) args+=("$arg") ;;
+  esac
+done
+(( ${#args[@]} >= 1 )) || usage
+cmd=${args[0]}
+value=${args[1]:-}
+
+locales() {
+  grep -E '^#?[A-Za-z][A-Za-z_@.-]* UTF-8' /etc/locale.gen 2>/dev/null | sed 's/^#//' | awk '{print $1}' | sort -u
+}
+
+# Captured first: grep -q closing a pipe early would fail the pipeline under pipefail.
+valid_locale() {
+  local all
+  all=$(locales)
+  grep -qx -- "$1" <<<"$all"
+}
+
+case $cmd in
+  languages)
+    (( ${#args[@]} == 1 )) || usage
+    locales
+    ;;
+  language | formats | timezone)
+    # Current values, for the menu's check mark. Read-only.
+    (( ${#args[@]} == 1 )) || usage
+    case $cmd in
+      language) localectl show -p LANG --value ;;
+      formats) localectl show -p LC_TIME --value ;;
+      timezone) timedatectl show -p Timezone --value ;;
+    esac
+    ;;
+  set-language | set-formats)
+    (( ${#args[@]} == 2 )) || usage
+    valid_locale "$value" || { echo "Not a locale in /etc/locale.gen: $value" >&2; exit 1; }
+    if [[ $cmd == set-language ]]; then
+      run=(sudo localectl set-locale "LANG=$value")
+    else
+      run=(sudo localectl set-locale "LC_NUMERIC=$value" "LC_TIME=$value" "LC_MONETARY=$value" "LC_PAPER=$value" "LC_MEASUREMENT=$value")
+    fi
+    if (( dry_run )); then
+      printf 'would run:'; printf ' %q' "${run[@]}"; printf '\n'
+    else
+      "${run[@]}"
+      echo "Set $cmd to $value. Log out and back in to apply."
+    fi
+    ;;
+  set-timezone)
+    (( ${#args[@]} == 2 )) || usage
+    zones=$(timedatectl list-timezones)
+    if ! grep -qx -- "$value" <<<"$zones"; then
+      echo "Not a time zone: $value" >&2
+      exit 1
+    fi
+    if (( dry_run )); then
+      echo "would run: sudo timedatectl set-timezone $value"
+    else
+      sudo timedatectl set-timezone "$value"
+      echo "Time zone set to $value."
+    fi
+    ;;
+  *) usage ;;
+esac

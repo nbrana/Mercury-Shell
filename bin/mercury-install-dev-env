@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Install a development language or framework through mise (global tool versions), plus the
+# framework's own installer where mise does not cover it. mise is installed from the repositories
+# first (mercury-pkg-add mise). Some steps use mise's own downloads, not sudo.
+# Usage: mercury-install-dev-env [--dry-run] <language>
+#   ruby, rails, node, bun, deno, go, php, laravel, symfony, python, elixir, phoenix, zig,
+#   rust, java, dotnet, ocaml, clojure, scala
+# Remove with mercury-remove-dev-env. Exit: 0 done (or would be), 1 failed, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-install-dev-env [--dry-run] <language>" >&2
+  exit 2
+}
+
+# mise tool spec for each language; "-" means no mise tool and a special step below.
+declare -A TOOL=(
+  [ruby]="ruby@latest" [rails]="ruby@latest" [node]="node@lts" [bun]="bun@latest"
+  [deno]="deno@latest" [go]="go@latest" [php]="php@latest" [laravel]="php@latest"
+  [symfony]="aqua:symfony-cli/symfony-cli@latest" [python]="python@latest"
+  [elixir]="elixir@latest" [phoenix]="elixir@latest" [zig]="zig@latest" [rust]="rust@latest"
+  [java]="java@latest" [dotnet]="dotnet@latest" [ocaml]="ocaml@latest"
+  [clojure]="clojure@latest" [scala]="scala@latest"
+)
+
+dry_run=0
+lang=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    -*) usage ;;
+    *) lang=$arg ;;
+  esac
+done
+[[ -n $lang ]] || usage
+[[ -n ${TOOL[$lang]:-} ]] || { echo "Unknown language: $lang" >&2; exit 2; }
+
+spec=${TOOL[$lang]}
+steps=()
+case $lang in
+  rails) steps+=("gem install rails") ;;
+  laravel) steps+=("composer global require laravel/installer") ;;
+  phoenix) steps+=("mix archive.install hex phx_new --force") ;;
+esac
+
+if (( dry_run )); then
+  echo "would run: mercury-pkg-add mise (if missing)"
+  echo "would run: mise use -g $spec"
+  for s in "${steps[@]}"; do echo "would run: $s"; done
+  exit 0
+fi
+
+if ! command -v mise >/dev/null 2>&1; then
+  mercury-pkg-add mise
+fi
+
+mise use -g "$spec"
+
+# The framework step runs under mise, so it uses the tool just installed.
+for s in "${steps[@]}"; do
+  mise exec -- bash -c "$s"
+done
+echo "Installed $lang."

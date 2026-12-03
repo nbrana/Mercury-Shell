@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Power profiles through power-profiles-daemon, remembered separately for AC and battery.
 # Port of omarchy-powerprofiles-list, -set and -init. Omarchy's root "floor" service is not ported.
-# Usage: mercury-power-profile [status | list | set <ac|battery|autodetect> [power-saver|balanced|performance] | apply]
+# Usage: mercury-power-profile [--dry-run] [status | list | set <ac|battery|autodetect> [power-saver|balanced|performance] | apply]
 #   set ac performance      remember performance on AC and switch to it when on AC
 #   set autodetect          switch to the profile remembered for the current power source
 #   apply                   the same as set autodetect; run at login so the profile follows the power source
@@ -10,9 +10,15 @@ set -euo pipefail
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/mercury/powerprofiles"
 
 usage() {
-  echo "Usage: mercury-power-profile [status | list | set <ac|battery|autodetect> [profile] | apply]" >&2
+  echo "Usage: mercury-power-profile [--dry-run] [status | list | set <ac|battery|autodetect> [profile] | apply]" >&2
   exit 2
 }
+
+dry_run=false
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=true
+  shift
+fi
 
 if ! command -v powerprofilesctl >/dev/null 2>&1; then
   echo "powerprofilesctl is missing. Install power-profiles-daemon: sudo pacman -S power-profiles-daemon" >&2
@@ -104,6 +110,14 @@ set_profile() {
     else
       profile=balanced
     fi
+  fi
+
+  if [[ $dry_run == true ]]; then
+    echo "would run: powerprofilesctl set $profile"
+    if [[ -n $requested ]]; then
+      echo "would remember $requested for $kind in $state_dir/$kind"
+    fi
+    return 0
   fi
 
   powerprofilesctl set "$profile"

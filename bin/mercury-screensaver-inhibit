@@ -1,0 +1,515 @@
+#!/usr/bin/env python3
+# org.freedesktop.ScreenSaver for Mercury's idle handling (Overlays/Idle.qml), a port of
+# Omarchy's screensaver.py. Browsers and video players ask this D-Bus name to hold off
+# the screensaver (xdg-desktop-portal-gtk forwards the Inhibit portal here too), and QML
+# cannot export a D-Bus object, so the shell runs this as a child process and reads one
+# JSON line per change from its stdout:
+#   {"inhibitors": [{"app": "firefox", "reason": "video-playing"}, ...]}
+# Idle treats any outstanding inhibit like stay-awake, without touching that switch.
+#
+# Only org.freedesktop.ScreenSaver is owned, at /org/freedesktop/ScreenSaver and the
+# legacy /ScreenSaver path. org.freedesktop.PowerManagement stays unowned, so music in a
+# background tab cannot keep the screen awake.
+#
+# It speaks the D-Bus wire protocol itself, with the standard library only: Omarchy's
+# helper loads python-gobject, which kept about 31 MB resident for the whole session;
+# this one stays near the bare interpreter (about 12 MB).
+#
+# The shell keeps this process's stdin open; when it closes, the shell is gone and this
+# exits, so it never outlives the shell. Exit 78 means there is no session bus (the
+# shell does not restart it then).
+# Usage: mercury-screensaver-inhibit         (run by the shell)
+#        mercury-screensaver-inhibit --check (exit 0; kept for older callers)
+
+import json
+import os
+import random
+import selectors
+import signal
+import socket
+import struct
+import sys
+
+NAME = "org.freedesktop.ScreenSaver"
+PATHS = ("/org/freedesktop/ScreenSaver", "/ScreenSaver")
+MAX_INHIBITORS = 256
+MAX_TEXT = 4096
+MAX_MESSAGE = 1 << 20
+NO_SESSION_BUS_EXIT = 78
+
+INTROSPECTION = """<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+<node>
+  <interface name="org.freedesktop.ScreenSaver">
+    <method name="Inhibit">
+      <arg name="application_name" type="s" direction="in"/>
+      <arg name="reason_for_inhibit" type="s" direction="in"/>
+      <arg name="cookie" type="u" direction="out"/>
+    </method>
+    <method name="UnInhibit">
+      <arg name="cookie" type="u" direction="in"/>
+    </method>
+    <method name="GetActive">
+      <arg name="active" type="b" direction="out"/>
+    </method>
+  </interface>
+  <interface name="org.freedesktop.DBus.Introspectable">
+    <method name="Introspect">
+      <arg name="xml_data" type="s" direction="out"/>
+    </method>
+  </interface>
+  <interface name="org.freedesktop.DBus.Peer">
+    <method name="Ping"/>
+    <method name="GetMachineId">
+      <arg name="machine_uuid" type="s" direction="out"/>
+    </method>
+  </interface>
+</node>
+"""
+
+METHOD_CALL, METHOD_RETURN, ERROR, SIGNAL = 1, 2, 3, 4
+NO_REPLY_EXPECTED = 0x1
+F_PATH, F_INTERFACE, F_MEMBER, F_ERROR_NAME, F_REPLY_SERIAL, F_DESTINATION, F_SENDER, F_SIGNATURE = range(1, 9)
+FIELD_TYPES = {F_PATH: "o", F_INTERFACE: "s", F_MEMBER: "s", F_ERROR_NAME: "s",
+               F_REPLY_SERIAL: "u", F_DESTINATION: "s", F_SENDER: "s", F_SIGNATURE: "g"}
+
+
+class ProtocolError(Exception):
+  pass
+
+
+# ---- marshalling (the subset this service sends: y b u s o g, and a(yv) headers) ----
+
+def _pad(buf, n):
+  buf.extend(b"\0" * (-len(buf) % n))
+
+
+def _put(buf, code, value):
+  if code == "y":
+    buf.append(value & 0xFF)
+  elif code in "bu":
+    _pad(buf, 4)
+    buf.extend(struct.pack("<I", int(value)))
+  elif code in "so":
+    data = value.encode("utf-8")
+    _pad(buf, 4)
+    buf.extend(struct.pack("<I", len(data)))
+    buf.extend(data + b"\0")
+  elif code == "g":
+    data = value.encode("ascii")
+    buf.append(len(data))
+    buf.extend(data + b"\0")
+  else:
+    raise ProtocolError("cannot marshal " + code)
+
+
+def message(kind, serial, fields, signature="", args=(), flags=0):
+  body = bytearray()
+  for code, value in zip(signature, args):
+    _put(body, code, value)
+  if signature:
+    fields = dict(fields)
+    fields[F_SIGNATURE] = signature
+  # Header fields are an a(yv) at offset 16: each struct starts on an 8-byte boundary of
+  # the whole message, so they are built in place after the fixed part.
+  out = bytearray(struct.pack("<cBBBII", b"l", kind, flags, 1, len(body), serial))
+  out.extend(b"\0\0\0\0")
+  start = len(out)
+  for code, value in fields.items():
+    _pad(out, 8)
+    out.append(code)
+    _put(out, "g", FIELD_TYPES[code])
+    _put(out, FIELD_TYPES[code], value)
+  struct.pack_into("<I", out, 12, len(out) - start)
+  _pad(out, 8)
+  out.extend(body)
+  return bytes(out)
+
+
+# ---- unmarshalling (enough for any message the bus or a client sends here) ----
+
+FIXED = {"n": ("h", 2), "q": ("H", 2), "i": ("i", 4), "u": ("I", 4), "h": ("I", 4),
+         "x": ("q", 8), "t": ("Q", 8), "d": ("d", 8)}
+
+
+def alignment(code):
+  if code in "xtd({":
+    return 8
+  if code in "nq":
+    return 2
+  if code in "biuhsoa":
+    return 4
+  return 1
+
+
+class Reader:
+  # Offsets count from the start of the message: alignment is relative to it.
+  def __init__(self, data, little, pos=0, end=None):
+    self.data = data
+    self.pos = pos
+    self.end = len(data) if end is None else end
+    self.e = "<" if little else ">"
+
+  def align(self, n):
+    self.pos += -self.pos % n
+
+  def take(self, n):
+    if self.pos + n > self.end:
+      raise ProtocolError("message truncated")
+    chunk = self.data[self.pos:self.pos + n]
+    self.pos += n
+    return chunk
+
+  def fixed(self, fmt, size):
+    self.align(size)
+    return struct.unpack(self.e + fmt, self.take(size))[0]
+
+  def read(self, sig, i=0):
+    """Reads one complete type starting at sig[i]; returns (value, next index)."""
+    if i >= len(sig):
+      raise ProtocolError("signature ended early")
+    c = sig[i]
+    if c == "y":
+      return self.take(1)[0], i + 1
+    if c == "b":
+      return self.fixed("I", 4) != 0, i + 1
+    if c in FIXED:
+      fmt, size = FIXED[c]
+      return self.fixed(fmt, size), i + 1
+    if c in "so":
+      n = self.fixed("I", 4)
+      return self.take(n + 1)[:-1].decode("utf-8", "replace"), i + 1
+    if c == "g":
+      n = self.take(1)[0]
+      return self.take(n + 1)[:-1].decode("ascii", "replace"), i + 1
+    if c == "v":
+      inner, _ = self.read("g")
+      value, end = self.read(inner)
+      if end != len(inner):
+        raise ProtocolError("bad variant")
+      return value, i + 1
+    if c == "a":
+      end = skip_type(sig, i + 1)
+      n = self.fixed("I", 4)
+      if n > MAX_MESSAGE:
+        raise ProtocolError("array too large")
+      self.align(alignment(sig[i + 1]))
+      stop = self.pos + n
+      items = []
+      while self.pos < stop:
+        value, _ = self.read(sig, i + 1)
+        items.append(value)
+      return items, end
+    if c in "({":
+      close = ")" if c == "(" else "}"
+      self.align(8)
+      j = i + 1
+      items = []
+      while j < len(sig) and sig[j] != close:
+        value, j = self.read(sig, j)
+        items.append(value)
+      return tuple(items), j + 1
+    raise ProtocolError("unknown type " + c)
+
+
+def skip_type(sig, i):
+  if i >= len(sig):
+    raise ProtocolError("signature ended early")
+  c = sig[i]
+  if c == "a":
+    return skip_type(sig, i + 1)
+  if c in "({":
+    close = ")" if c == "(" else "}"
+    j = i + 1
+    while j < len(sig) and sig[j] != close:
+      j = skip_type(sig, j)
+    return j + 1
+  return i + 1
+
+
+def parse(data):
+  """One complete message: (kind, flags, serial, fields dict, body args list)."""
+  little = data[0:1] == b"l"
+  r = Reader(data, little)
+  r.take(1)
+  kind, flags = r.take(1)[0], r.take(1)[0]
+  r.take(1)
+  body_len = r.fixed("I", 4)
+  serial = r.fixed("I", 4)
+  raw_fields, _ = r.read("a(yv)")
+  r.align(8)
+  fields = {code: value for code, value in raw_fields}
+  sig = fields.get(F_SIGNATURE, "")
+  # The body is aligned from its own start, which is 8-aligned in the message.
+  body = Reader(data, little, r.pos, r.pos + body_len)
+  args = []
+  j = 0
+  while j < len(sig):
+    value, j = body.read(sig, j)
+    args.append(value)
+  return kind, flags, serial, fields, args
+
+
+def message_length(head):
+  """Total length of the message whose first 16 bytes are `head`."""
+  e = "<" if head[0:1] == b"l" else ">"
+  body_len, = struct.unpack(e + "I", head[4:8])
+  fields_len, = struct.unpack(e + "I", head[12:16])
+  header = 16 + fields_len
+  header += -header % 8
+  return header + body_len
+
+
+# ---- the connection ----
+
+def bus_socket():
+  address = os.environ.get("DBUS_SESSION_BUS_ADDRESS", "")
+  if not address:
+    runtime = os.environ.get("XDG_RUNTIME_DIR", "")
+    address = "unix:path=" + runtime + "/bus" if runtime else ""
+  for entry in address.split(";"):
+    transport, _, rest = entry.partition(":")
+    if transport != "unix":
+      continue
+    keys = dict(kv.split("=", 1) for kv in rest.split(",") if "=" in kv)
+    if "path" in keys:
+      target = keys["path"]
+    elif "abstract" in keys:
+      target = "\0" + keys["abstract"]
+    else:
+      continue
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+      sock.connect(target)
+      return sock
+    except OSError:
+      sock.close()
+  return None
+
+
+def authenticate(sock):
+  uid = str(os.getuid()).encode().hex()
+  sock.sendall(b"\0AUTH EXTERNAL " + uid.encode() + b"\r\n")
+  reply = b""
+  while not reply.endswith(b"\r\n"):
+    chunk = sock.recv(256)
+    if not chunk:
+      raise ProtocolError("bus closed during auth")
+    reply += chunk
+  if not reply.startswith(b"OK "):
+    raise ProtocolError("auth refused")
+  sock.sendall(b"BEGIN\r\n")
+
+
+class Service:
+  def __init__(self, sock):
+    self.sock = sock
+    self.serial = 0
+    self.buffer = bytearray()
+    self.inhibitors = {}
+    # A random nonzero start keeps a cookie from before a restart from matching one
+    # handed out since, and avoids 0, which xdg-desktop-portal-gtk skips on UnInhibit.
+    self.next_cookie = random.randint(1, 0x7FFFFFFF)
+    self.name_owned = False
+    self.running = True
+
+  def next_serial(self):
+    self.serial = self.serial % 0xFFFFFFFF + 1
+    return self.serial
+
+  def call_bus(self, member, signature="", args=()):
+    self.sock.sendall(message(METHOD_CALL, self.next_serial(), {
+      F_PATH: "/org/freedesktop/DBus", F_INTERFACE: "org.freedesktop.DBus",
+      F_MEMBER: member, F_DESTINATION: "org.freedesktop.DBus"}, signature, args,
+      flags=0 if member == "Hello" else NO_REPLY_EXPECTED))
+
+  def reply(self, serial, sender, signature="", args=()):
+    fields = {F_REPLY_SERIAL: serial}
+    if sender:
+      fields[F_DESTINATION] = sender
+    self.sock.sendall(message(METHOD_RETURN, self.next_serial(), fields, signature, args))
+
+  def error(self, serial, sender, name, text):
+    fields = {F_REPLY_SERIAL: serial, F_ERROR_NAME: name}
+    if sender:
+      fields[F_DESTINATION] = sender
+    self.sock.sendall(message(ERROR, self.next_serial(), fields, "s", (text,)))
+
+  def publish(self):
+    payload = {"inhibitors": [{"app": i["app"], "reason": i["reason"]} for i in self.inhibitors.values()]}
+    try:
+      sys.stdout.write(json.dumps(payload) + "\n")
+      sys.stdout.flush()
+    except OSError:
+      self.running = False
+      return False
+    return True
+
+  def allocate_cookie(self):
+    while self.next_cookie in self.inhibitors or self.next_cookie == 0:
+      self.next_cookie = self.next_cookie % 0xFFFFFFFF + 1
+    cookie = self.next_cookie
+    self.next_cookie = self.next_cookie % 0xFFFFFFFF + 1
+    return cookie
+
+  def on_call(self, flags, serial, fields, args):
+    sender = fields.get(F_SENDER, "")
+    path = fields.get(F_PATH, "")
+    interface = fields.get(F_INTERFACE, "")
+    member = fields.get(F_MEMBER, "")
+    sig = fields.get(F_SIGNATURE, "")
+    wants_reply = not flags & NO_REPLY_EXPECTED
+
+    def answer(signature="", values=()):
+      if wants_reply:
+        self.reply(serial, sender, signature, values)
+
+    def fail(name, text):
+      if wants_reply:
+        self.error(serial, sender, name, text)
+
+    if path not in PATHS:
+      fail("org.freedesktop.DBus.Error.UnknownObject", "no object at " + path)
+      return
+    if interface in ("org.freedesktop.DBus.Introspectable", "") and member == "Introspect":
+      answer("s", (INTROSPECTION,))
+      return
+    if interface in ("org.freedesktop.DBus.Peer", "") and member == "Ping":
+      answer()
+      return
+    if interface in ("org.freedesktop.DBus.Peer", "") and member == "GetMachineId":
+      try:
+        with open("/etc/machine-id") as f:
+          answer("s", (f.read().strip(),))
+      except OSError:
+        fail("org.freedesktop.DBus.Error.Failed", "no machine id")
+      return
+    if interface not in (NAME, ""):
+      fail("org.freedesktop.DBus.Error.UnknownInterface", "unknown interface " + interface)
+      return
+    if member == "Inhibit" and sig == "ss":
+      if len(self.inhibitors) >= MAX_INHIBITORS:
+        fail("org.freedesktop.DBus.Error.LimitsExceeded", "too many outstanding inhibits")
+        return
+      cookie = self.allocate_cookie()
+      self.inhibitors[cookie] = {"app": str(args[0])[:MAX_TEXT], "reason": str(args[1])[:MAX_TEXT], "owner": sender}
+      if not self.publish():
+        del self.inhibitors[cookie]
+        fail("org.freedesktop.DBus.Error.Failed", "idle service disconnected")
+        return
+      answer("u", (cookie,))
+    elif member == "UnInhibit" and sig == "u":
+      answer()
+      cookie = args[0]
+      # Only the caller that took an inhibit can release it.
+      if self.inhibitors.get(cookie, {}).get("owner") == sender:
+        del self.inhibitors[cookie]
+        self.publish()
+    elif member == "GetActive" and sig == "":
+      answer("b", (False,))
+    elif member in ("Inhibit", "UnInhibit", "GetActive"):
+      fail("org.freedesktop.DBus.Error.InvalidArgs", "wrong arguments for " + member)
+    else:
+      fail("org.freedesktop.DBus.Error.UnknownMethod", "unknown method " + member)
+
+  def on_signal(self, fields, args):
+    if fields.get(F_SENDER) != "org.freedesktop.DBus":
+      return
+    member = fields.get(F_MEMBER)
+    # A caller that leaves the bus without UnInhibit releases everything it held. Only its
+    # unique name vanishing means it disconnected.
+    if member == "NameOwnerChanged" and len(args) == 3:
+      name, old_owner, new_owner = args
+      if name != old_owner or new_owner:
+        return
+      gone = [cookie for cookie, item in self.inhibitors.items() if item["owner"] == old_owner]
+      for cookie in gone:
+        del self.inhibitors[cookie]
+      if gone:
+        self.publish()
+    elif member == "NameAcquired" and args and args[0] == NAME:
+      self.name_owned = True
+    elif member == "NameLost" and args and args[0] == NAME:
+      if self.name_owned:
+        self.name_owned = False
+        if self.inhibitors:
+          self.inhibitors.clear()
+          self.publish()
+
+  def on_bus(self):
+    chunk = self.sock.recv(65536)
+    if not chunk:
+      self.running = False
+      return
+    self.buffer.extend(chunk)
+    while len(self.buffer) >= 16:
+      total = message_length(self.buffer[:16])
+      if total > MAX_MESSAGE:
+        raise ProtocolError("message too large")
+      if len(self.buffer) < total:
+        break
+      data = bytes(self.buffer[:total])
+      del self.buffer[:total]
+      try:
+        kind, flags, serial, fields, args = parse(data)
+      except (ProtocolError, struct.error, IndexError):
+        continue
+      if kind == METHOD_CALL:
+        self.on_call(flags, serial, fields, args)
+      elif kind == SIGNAL:
+        self.on_signal(fields, args)
+
+  def run(self):
+    self.call_bus("Hello")
+    # The bus sends NameOwnerChanged for every name; only lost unique names matter.
+    self.call_bus("AddMatch", "s", ("type='signal',sender='org.freedesktop.DBus',"
+                                    "interface='org.freedesktop.DBus',member='NameOwnerChanged'",))
+    # No flags: a shell restarting before the old helper sees its pipe close queues for
+    # the name instead of failing to get it.
+    self.call_bus("RequestName", "su", (NAME, 0))
+    if not self.publish():
+      return 0
+
+    sel = selectors.DefaultSelector()
+    sel.register(self.sock, selectors.EVENT_READ, "bus")
+    sel.register(sys.stdin.fileno(), selectors.EVENT_READ, "stdin")
+    while self.running:
+      for key, _ in sel.select():
+        if key.data == "bus":
+          self.on_bus()
+        else:
+          try:
+            if not os.read(sys.stdin.fileno(), 4096):
+              self.running = False
+          except OSError:
+            self.running = False
+    return 0
+
+
+def main(argv):
+  if len(argv) > 2 or (len(argv) == 2 and argv[1] != "--check"):
+    sys.stderr.write("Usage: mercury-screensaver-inhibit [--check]\n")
+    return 2
+  if len(argv) == 2:
+    return 0
+
+  def stop(_signum, _frame):
+    raise SystemExit(0)
+  signal.signal(signal.SIGTERM, stop)
+  signal.signal(signal.SIGINT, stop)
+
+  sock = bus_socket()
+  if sock is None:
+    return NO_SESSION_BUS_EXIT
+  try:
+    authenticate(sock)
+    return Service(sock).run()
+  except (ProtocolError, OSError) as error:
+    sys.stderr.write("mercury-screensaver-inhibit: %s\n" % error)
+    return 1
+  finally:
+    sock.close()
+
+
+if __name__ == "__main__":
+  sys.exit(main(sys.argv))

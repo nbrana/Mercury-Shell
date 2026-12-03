@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Open a file in the default editor (mercury-default-app-editor): terminal editors open in a
+# terminal, GUI editors directly. A leading ~/ is expanded, and a missing file's folder is
+# created so the editor can save. Port of omarchy-launch-editor.
+# Usage: mercury-launch-editor <file>
+set -euo pipefail
+
+(($# == 1)) || { echo "Usage: mercury-launch-editor <file>" >&2; exit 2; }
+file=$1
+[[ $file == "~/"* ]] && file="$HOME/${file#\~/}"
+mkdir -p -- "$(dirname -- "$file")"
+
+state="${XDG_STATE_HOME:-$HOME/.local/state}/mercury/defaults"
+cmd=""
+[[ -r $state/editor-command ]] && read -r cmd <"$state/editor-command" || true
+if [[ -z $cmd ]] || ! command -v "$cmd" >/dev/null 2>&1; then
+  for c in "${EDITOR:-}" nvim vim helix hx nano; do
+    [[ -n $c ]] && command -v "$c" >/dev/null 2>&1 && { cmd=$c; break; }
+  done
+fi
+[[ -n $cmd ]] || { echo "No editor found. Pick one in Setup > Defaults > Editor." >&2; exit 1; }
+
+case $cmd in
+  nvim | vim | vi | hx | helix | nano | micro | emacs-nw | kak)
+    exec xdg-terminal-exec -- "$cmd" -- "$file"
+    ;;
+  *)
+    setsid -f "$cmd" -- "$file" >/dev/null 2>&1 </dev/null
+    ;;
+esac

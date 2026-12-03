@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# mercury-niri-notify-battery: show the battery level, time left or to full, and the power
+# draw as a notification (Super+Ctrl+Alt+B). Port of omarchy-notification-battery, reading
+# UPower. Prints "No battery" and exits 0 on a machine without one.
+# Usage: mercury-niri-notify-battery
+set -euo pipefail
+
+(($# == 0)) || { echo "Usage: mercury-niri-notify-battery" >&2; exit 2; }
+
+send() {
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a Mercury -u low -i battery "$@"
+  else
+    echo "$*"
+  fi
+}
+
+if ! command -v upower >/dev/null 2>&1; then
+  send "Battery" "Install upower to read the battery."
+  exit 1
+fi
+
+# The first battery that powers the machine; a wireless mouse is a battery too.
+info=""
+while read -r dev; do
+  [[ -n $dev ]] || continue
+  candidate=$(upower -i "$dev" 2>/dev/null) || continue
+  if grep -qE '^\s*power supply:\s+yes' <<<"$candidate"; then
+    info=$candidate
+    break
+  fi
+done < <(upower -e 2>/dev/null | grep '/battery_' || true)
+
+if [[ -z $info ]]; then
+  echo "No battery"
+  exit 0
+fi
+
+pct=$(awk '/percentage:/ { gsub(/%/, "", $2); print int($2 + 0.5); exit }' <<<"$info")
+state=$(awk '/^ *state:/ { print $2; exit }' <<<"$info")
+rate=$(awk '/energy-rate:/ { r = $2; if (r < 0) r = -r; printf "%.1f", r; exit }' <<<"$info")
+when=$(awk '/time to (empty|full):/ { print $4, $5; exit }' <<<"$info")
+
+parts=()
+case "$state" in
+  fully-charged) parts+=("Fully charged") ;;
+  charging) [[ -n $when ]] && parts+=("$when to full") || parts+=("Charging") ;;
+  discharging) [[ -n $when ]] && parts+=("$when left") ;;
+  pending-charge) parts+=("Holding the charge") ;;
+esac
+if [[ -n $rate && $rate != 0.0 && $state != fully-charged ]]; then
+  parts+=("${rate} W")
+fi
+
+body=""
+for p in "${parts[@]}"; do
+  body+="${body:+  ·  }$p"
+done
+send "Battery ${pct}%" "$body"

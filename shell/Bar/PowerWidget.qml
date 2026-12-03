@@ -1,25 +1,44 @@
+// Battery chip (Omarchy's power widget), or the power-profile glyph on a machine with
+// no battery. Left click opens the power panel. Right click toggles the battery
+// percentage beside the glyph (widget setting `showPercentage`, saved on the bar entry
+// with bar.setWidgetSetting). The glyph turns urgent at Battery.lowThreshold while
+// discharging. Vertical bars put the percentage under the glyph.
+
 import QtQuick
 import qs.Services
 import qs.Commons
-import "panels"
 import "Glyphs.js" as Glyphs
 
-// Battery chip with the charge, or the power-profile glyph on a machine without a
-// battery. Left click opens the power panel, right click steps to the next profile.
 StatusButton {
   id: root
 
+  readonly property bool showPercentage: !!root.settings && root.settings.showPercentage === true
+
   panelId: "power"
-  glyph: Power.hasBattery
-    ? Glyphs.battery(Power.percentage, Power.charging, Power.fullyCharged)
+  panelSource: "panels/PowerPanel.qml"
+  glyph: Battery.present
+    ? Glyphs.battery(Battery.level, Battery.charging, Battery.fullyCharged)
     : (Glyphs.PROFILE[Power.profile] || "")
-  text: Power.hasBattery ? Power.percentage + "%" : ""
-  glyphColor: Power.hasBattery && !Power.charging && Power.percentage <= 15 ? Theme.urgent : Theme.foreground
+  text: Battery.present && root.showPercentage ? Battery.level + "%" : ""
+  verticalText: Battery.present && root.showPercentage ? String(Battery.level) : ""
+  glyphColor: Battery.present && !Battery.charging && Battery.level <= Battery.lowThreshold ? Theme.urgent : Theme.foreground
+  tooltipText: {
+    if (!Battery.present) return "Power profile: " + Power.profile
+    var t = Battery.level + "%"
+    if (Battery.fullyCharged) return t + ", full"
+    if (Battery.charging && Battery.timeToFull > 0) return t + ", " + root.duration(Battery.timeToFull) + " to full"
+    if (!Battery.charging && Battery.timeToEmpty > 0) return t + ", " + root.duration(Battery.timeToEmpty) + " left"
+    return t + (Battery.charging ? ", charging" : "")
+  }
 
-  onSecondaryClicked: Power.cycleProfile()
+  function duration(seconds) {
+    var h = Math.floor(seconds / 3600)
+    var m = Math.round((seconds % 3600) / 60)
+    return h > 0 ? h + "h " + m + "m" : m + "m"
+  }
 
-  PowerPanel {
-    bar: root.bar
-    anchorItem: root
+  onSecondaryClicked: {
+    if (!Battery.present || !root.bar || typeof root.bar.setWidgetSetting !== "function") return
+    root.bar.setWidgetSetting("power", "showPercentage", !root.showPercentage)
   }
 }

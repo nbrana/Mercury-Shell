@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Set your Git identity (user.name and user.email, global) and, if you want, create an SSH key
+# for GitHub and other hosts. Interactive: run it in a terminal (the menu row does). Existing
+# values are shown as the defaults; an empty answer keeps them.
+# Usage: mercury-setup-git [--dry-run]
+# Exit: 0 done (or would be), 1 failed or cancelled, 2 usage.
+set -euo pipefail
+
+dry_run=0
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry_run=1 ;;
+  *) echo "Usage: mercury-setup-git [--dry-run]" >&2; exit 2 ;;
+esac
+
+if ! command -v git >/dev/null 2>&1; then
+  echo "git is not installed. Install it: mercury-pkg-add git" >&2
+  exit 1
+fi
+
+current_name=$(git config --global user.name 2>/dev/null || true)
+current_email=$(git config --global user.email 2>/dev/null || true)
+
+if (( dry_run )); then
+  echo "Current: name='${current_name}' email='${current_email}'"
+  echo "would ask for name and email, then run: git config --global user.name / user.email"
+  echo "would optionally create ~/.ssh/id_ed25519 with ssh-keygen"
+  exit 0
+fi
+
+if [[ ! -t 0 ]]; then
+  echo "mercury-setup-git is interactive. Run it in a terminal." >&2
+  exit 1
+fi
+
+read -r -e -i "$current_name" -p "Name: " name
+read -r -e -i "$current_email" -p "Email: " email
+[[ -n $name ]] && git config --global user.name "$name"
+[[ -n $email ]] && git config --global user.email "$email"
+echo "Git identity: $(git config --global user.name) <$(git config --global user.email)>"
+
+key=$HOME/.ssh/id_ed25519
+if [[ -f $key ]]; then
+  echo "SSH key already exists: $key.pub"
+else
+  read -r -p "Create an SSH key for GitHub and other hosts? [y/N] " answer
+  if [[ ${answer,,} == y || ${answer,,} == yes ]]; then
+    mkdir -p -m 700 -- "$HOME/.ssh"
+    ssh-keygen -t ed25519 -C "$(git config --global user.email)" -f "$key"
+  fi
+fi
+if [[ -f $key.pub ]]; then
+  echo "Public key (add it to your Git host):"
+  cat -- "$key.pub"
+fi

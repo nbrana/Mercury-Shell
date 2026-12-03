@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Switches to the next audio output, wrapping around, and shows the OSD. Port of
+# omarchy-audio-output-switch. Outputs with every port unplugged are skipped. The streams that
+# are playing move with it (mercury-audio-set-default).
+# Usage: mercury-audio-output-switch
+set -euo pipefail
+
+current=$(timeout 2 pactl get-default-sink 2>/dev/null || true)
+
+# index, name, description of the next sink after the current one
+next=$(LC_ALL=C timeout 2 pactl -f json list sinks | jq -r --arg cur "$current" '
+  [.[] | select((.ports | length == 0) or ([.ports[]? | .availability != "not available"] | any))] as $s
+  | if ($s | length) == 0 then empty else
+      (($s | map(.name) | index($cur)) as $i | if $i != null then ($i + 1) % ($s | length) else 0 end) as $n
+      | $s[$n] | [(.index | tostring), .name, ((.description // .name) | gsub("[\t\r\n]"; " "))] | @tsv
+    end')
+
+if [[ -z $next ]]; then
+  mercury-osd -m "No audio devices"
+  exit 1
+fi
+
+IFS=$'\t' read -r index name description <<<"$next"
+[[ $name == "$current" ]] || mercury-audio-set-default output "$index" "$name"
+
+mercury-osd -i volume -m "$description"

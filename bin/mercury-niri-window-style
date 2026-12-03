@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# mercury-niri-window-style: window corners and see-through windows.
+# Port of omarchy-hyprland-corners and omarchy-hyprland-window-transparency. Writes
+# ~/.config/mercury/niri/windows.kdl (included by niri/mercury.kdl after its window rules),
+# then asks niri to reload.
+#   corners theme     no corner rule: whatever the theme's niri.kdl sets (square by default)
+#   corners sharp     square corners, whatever the theme sets
+#   corners rounded   6 px rounded corners, clipped to them
+#   opacity opaque        every window solid (Mercury's default)
+#   opacity transparent   a light fade: 0.985 focused, 0.96 unfocused (Omarchy's default)
+#   opacity glassy        0.85 and niri blurs what is behind each window
+#   status            prints "corners=<c> opacity=<o>"
+# Super+Backspace (niri's toggle-window-rule-opacity) makes one window solid again while a
+# transparent or glassy rule applies.
+# Usage: mercury-niri-window-style [--dry-run] corners theme|sharp|rounded
+#        mercury-niri-window-style [--dry-run] opacity opaque|transparent|glassy
+#        mercury-niri-window-style status
+set -euo pipefail
+
+FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mercury/niri/windows.kdl"
+
+usage() {
+  echo "Usage: mercury-niri-window-style [--dry-run] corners theme|sharp|rounded" >&2
+  echo "       mercury-niri-window-style [--dry-run] opacity opaque|transparent|glassy" >&2
+  echo "       mercury-niri-window-style status" >&2
+  exit 2
+}
+
+# Saved choices, from the file's first line: "// mercury-windows: corners=<c> opacity=<o>".
+corners=theme
+opacity=opaque
+if [[ -f $FILE ]]; then
+  first=$(head -n 1 "$FILE")
+  if [[ $first =~ corners=(theme|sharp|rounded) ]]; then corners="${BASH_REMATCH[1]}"; fi
+  if [[ $first =~ opacity=(opaque|transparent|glassy) ]]; then opacity="${BASH_REMATCH[1]}"; fi
+fi
+
+dry_run=0
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=1
+  shift
+fi
+
+case "${1:-}" in
+  status)
+    (($# == 1)) || usage
+    echo "corners=$corners opacity=$opacity"
+    exit 0
+    ;;
+  corners)
+    (($# == 2)) || usage
+    [[ $2 =~ ^(theme|sharp|rounded)$ ]] || usage
+    corners="$2"
+    ;;
+  opacity)
+    (($# == 2)) || usage
+    [[ $2 =~ ^(opaque|transparent|glassy)$ ]] || usage
+    opacity="$2"
+    ;;
+  *) usage ;;
+esac
+
+render() {
+  echo "// mercury-windows: corners=$corners opacity=$opacity"
+  echo "// Mercury: window corners and opacity. Written by mercury-niri-window-style; change them"
+  echo "// with that command or the Appearance menu rather than by hand."
+  case "$corners" in
+    sharp)
+      echo "window-rule {"
+      echo "    geometry-corner-radius 0"
+      echo "    clip-to-geometry false"
+      echo "}"
+      ;;
+    rounded)
+      echo "window-rule {"
+      echo "    geometry-corner-radius 6"
+      echo "    clip-to-geometry true"
+      echo "}"
+      ;;
+  esac
+  case "$opacity" in
+    transparent)
+      echo "window-rule {"
+      echo "    match is-active=true"
+      echo "    opacity 0.985"
+      echo "}"
+      echo "window-rule {"
+      echo "    match is-active=false"
+      echo "    opacity 0.96"
+      echo "}"
+      ;;
+    glassy)
+      echo "window-rule {"
+      echo "    opacity 0.85"
+      echo "    background-effect {"
+      echo "        blur true"
+      echo "    }"
+      echo "}"
+      ;;
+  esac
+}
+
+if ((dry_run)); then
+  echo "would write $FILE:"
+  render
+  exit 0
+fi
+
+mkdir -p "$(dirname "$FILE")"
+tmp=$(mktemp "$FILE.XXXXXX")
+render >"$tmp"
+chmod 644 "$tmp"
+
+# A rule this niri cannot read would break the whole config, so check it first.
+check=$(mktemp)
+trap 'rm -f "$check"' EXIT
+cp "$tmp" "$check"
+if command -v niri >/dev/null 2>&1 && ! niri validate -c "$check" >/dev/null 2>&1; then
+  rm -f "$tmp"
+  echo "mercury-niri-window-style: this niri does not accept the new rules; nothing changed" >&2
+  exit 1
+fi
+mv -f "$tmp" "$FILE"
+
+if ! niri msg action load-config-file >/dev/null 2>&1; then
+  echo "mercury-niri-window-style: niri did not reload (is it running?)" >&2
+fi
+
+echo "corners=$corners opacity=$opacity"

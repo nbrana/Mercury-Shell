@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Open the desktop file chooser and print the picked paths, one per line. Uses the
+# xdg-desktop-portal FileChooser (through python-gobject), else zenity, else kdialog.
+# Port of omarchy-file-select.
+# Usage: mercury-launch-file-chooser [--title TITLE] [--multiple] [--directory] [--extensions "png jpg"]
+# Exit: 0 picked, 1 nothing picked, 2 no chooser could run (or bad arguments).
+set -euo pipefail
+
+usage() {
+  echo 'Usage: mercury-launch-file-chooser [--title TITLE] [--multiple] [--directory] [--extensions "ext ..."]' >&2
+  exit 2
+}
+
+title="Select file" multiple=false directory=false extensions=""
+while (($#)); do
+  case $1 in
+    --title) (($# >= 2)) || usage; title=$2; shift ;;
+    --multiple) multiple=true ;;
+    --directory) directory=true; title=${title/file/folder} ;;
+    --extensions) (($# >= 2)) || usage; extensions=$2; shift ;;
+    *) usage ;;
+  esac
+  shift
+done
+
+portal() {
+  python3 -I - "$title" "$multiple" "$directory" "$extensions" <<'PY'
+import os, sys
+import gi
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+title, multiple, directory, extensions = sys.argv[1], sys.argv[2] == "true", sys.argv[3] == "true", sys.argv[4]
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+loop = GLib.MainLoop()
+uris = []
+answered = [False]
+
+def on_response(conn, sender, path, iface, signal, params):
+    code, results = params.unpack()
+    if code == 0:
+        uris.extend(results.get("uris", []))
+    answered[0] = True
+    loop.quit()
+
+def subscribe(path):
+    bus.signal_subscribe("org.freedesktop.portal.Desktop", "org.freedesktop.portal.Request", "Response",
+                         path, None, Gio.DBusSignalFlags.NONE, on_response)
+
+token = "mercury%d" % os.getpid()
+sender = bus.get_unique_name()[1:].replace(".", "_")
+predicted = "/org/freedesktop/portal/desktop/request/%s/%s" % (sender, token)
+subscribe(predicted)
+options = {"handle_token": GLib.Variant("s", token), "multiple": GLib.Variant("b", multiple)}
+if directory:
+    options["directory"] = GLib.Variant("b", True)
+elif extensions.strip():
+    exts = [e.lstrip(".").lower() for e in extensions.split()]
+    patterns = [(0, "*." + e) for e in exts] + [(0, "*." + e.upper()) for e in exts]
+    label = " ".join("*." + e for e in exts)
+    options["filters"] = GLib.Variant("a(sa(us))", [(label, patterns)])
+handle = bus.call_sync("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                       "org.freedesktop.portal.FileChooser", "OpenFile",
+                       GLib.Variant("(ssa{sv})", ("", title, options)), None, Gio.DBusCallFlags.NONE, -1, None).unpack()[0]
+if handle != predicted:
+    subscribe(handle)
+GLib.timeout_add_seconds(600, loop.quit)
+loop.run()
+for uri in uris:
+    print(GLib.filename_from_uri(uri)[0])
+sys.exit(0 if uris else 1)
+PY
+}
+
+status=0
+if command -v python3 >/dev/null 2>&1 && python3 -c 'import gi' 2>/dev/null \
+  && busctl --user status org.freedesktop.portal.Desktop >/dev/null 2>&1; then
+  portal || status=$?
+  # Exit codes above 1 mean the portal call itself failed; try the other choosers then.
+  ((status <= 1)) && exit "$status"
+fi
+
+if command -v zenity >/dev/null 2>&1; then
+  zargs=(--file-selection --title="$title")
+  $multiple && zargs+=(--multiple --separator=$'\n')
+  $directory && zargs+=(--directory)
+  zenity "${zargs[@]}" 2>/dev/null || exit 1
+elif command -v kdialog >/dev/null 2>&1; then
+  if $directory; then
+    kdialog --title "$title" --getexistingdirectory "$HOME" || exit 1
+  elif $multiple; then
+    kdialog --title "$title" --multiple --separate-output --getopenfilename "$HOME" || exit 1
+  else
+    kdialog --title "$title" --getopenfilename "$HOME" || exit 1
+  fi
+else
+  echo "No file chooser: install python-gobject (desktop portal), zenity or kdialog" >&2
+  exit 2
+fi

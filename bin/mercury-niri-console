@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# mercury-niri-console: the Quake console as a niri named workspace "console" (Omarchy's
+# special:qconsole). Super+Grave shows or hides it; the first time, or after its terminal was
+# closed, it opens a terminal there (app-id mercury-console, which a window rule in
+# niri/mercury.kdl opens maximized on that workspace). Super+Shift+Grave sends the focused
+# window to it. Built on mercury-niri-scratchpad.
+# Usage: mercury-niri-console toggle|show|hide|move|status
+set -euo pipefail
+
+APP_ID=mercury-console
+
+usage() {
+  echo "Usage: mercury-niri-console toggle|show|hide|move|status" >&2
+  exit 2
+}
+
+(($# == 1)) || usage
+case "$1" in
+  toggle | show | hide | move | status) ;;
+  *) usage ;;
+esac
+
+here=$(dirname "$(readlink -f "$0")")
+scratch=("$here/mercury-niri-scratchpad" --name console)
+
+before=$("${scratch[@]}" status)
+"${scratch[@]}" "$1"
+after=$("${scratch[@]}" status)
+[[ $1 == status ]] && exit 0
+
+# A console that just came into view gets its terminal when it has none.
+if [[ $after == shown && $before != shown ]]; then
+  if ! niri msg -j windows | jq -e --arg a "$APP_ID" 'any(.[]; .app_id == $a)' >/dev/null; then
+    if command -v xdg-terminal-exec >/dev/null 2>&1; then
+      niri msg action spawn -- xdg-terminal-exec --app-id="$APP_ID" --title=Console >/dev/null
+    else
+      echo "mercury-niri-console: xdg-terminal-exec is missing" >&2
+      exit 1
+    fi
+  fi
+fi

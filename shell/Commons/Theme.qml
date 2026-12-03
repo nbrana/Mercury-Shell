@@ -35,8 +35,8 @@ Singleton {
   readonly property string themeFile: Quickshell.env("HOME") + "/.config/mercury/theme/colors.json"
 
   function apply(values) {
-    for (var i = 0; i < root.keys.length; i++) {
-      var key = root.keys[i]
+    for (let i = 0; i < root.keys.length; i++) {
+      let key = root.keys[i]
       if (values[key] !== undefined) root[key] = values[key]
     }
   }

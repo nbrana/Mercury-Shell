@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# mercury-input-apply: rebuild ~/.config/mercury/niri/input.kdl from Mercury's input settings,
+# then ask niri to reload. niri/mercury.kdl includes that file after its own input block, so
+# these values win. The settings live in ~/.local/state/mercury/input.conf, one key=value
+# per line, written by mercury-input-touchpad and mercury-input-keyboard:
+#   touchpad=on|off
+#   xkb_layout=us,de        xkb_variant=,nodeadkeys      xkb_options=grp:alt_shift_toggle
+# With no xkb_layout, input.kdl has no xkb section and niri keeps the system keymap
+# (systemd-localed), as Omarchy reads /etc/vconsole.conf.
+# Usage: mercury-input-apply [--dry-run]
+#        mercury-input-apply get <key>      print one saved value (empty when unset)
+#        mercury-input-apply set [--dry-run] <key> <value>   save one value, then rebuild
+set -euo pipefail
+
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/mercury/input.conf"
+FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mercury/niri/input.kdl"
+KEYS=(touchpad xkb_layout xkb_variant xkb_options)
+
+usage() {
+  echo "Usage: mercury-input-apply [--dry-run]" >&2
+  echo "       mercury-input-apply get <key>" >&2
+  echo "       mercury-input-apply set [--dry-run] <key> <value>" >&2
+  echo "Keys: ${KEYS[*]}" >&2
+  exit 2
+}
+
+known_key() {
+  local k
+  for k in "${KEYS[@]}"; do [[ $k == "$1" ]] && return 0; done
+  return 1
+}
+
+# Values end up inside KDL strings, so only the characters xkb names use may pass.
+valid_value() {
+  case "$1" in
+    touchpad) [[ $2 =~ ^(on|off)$ ]] ;;
+    *) [[ $2 =~ ^[A-Za-z0-9_,:()+.-]*$ ]] ;;
+  esac
+}
+
+get() {
+  [[ -f $STATE ]] || return 0
+  awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); v = $0 } END { if (v != "") print v }' "$STATE"
+}
+
+render() {
+  local touchpad layout variant options
+  touchpad=$(get touchpad)
+  layout=$(get xkb_layout)
+  variant=$(get xkb_variant)
+  options=$(get xkb_options)
+  valid_value touchpad "${touchpad:-on}" || touchpad=on
+  valid_value xkb_layout "$layout" || layout=""
+  valid_value xkb_variant "$variant" || variant=""
+  valid_value xkb_options "$options" || options=""
+
+  echo "// Mercury: input settings, rebuilt by mercury-input-apply from $STATE."
+  echo "// Change them with mercury-input-touchpad, mercury-input-keyboard or the Setup menu."
+  if [[ $touchpad != off && -z $layout && -z $options ]]; then
+    return
+  fi
+  echo "input {"
+  if [[ -n $layout || -n $options ]]; then
+    echo "    keyboard {"
+    echo "        xkb {"
+    if [[ -n $layout ]]; then
+      echo "            layout \"$layout\""
+      if [[ -n $variant ]]; then echo "            variant \"$variant\""; fi
+    fi
+    if [[ -n $options ]]; then echo "            options \"$options\""; fi
+    echo "        }"
+    echo "    }"
+  fi
+  if [[ $touchpad == off ]]; then
+    echo "    touchpad {"
+    echo "        off"
+    echo "    }"
+  fi
+  echo "}"
+}
+
+write_file() {
+  mkdir -p "$(dirname "$FILE")"
+  local tmp
+  tmp=$(mktemp "$FILE.XXXXXX")
+  render >"$tmp"
+  chmod 644 "$tmp"
+  mv -f "$tmp" "$FILE"
+  if ! niri msg action load-config-file >/dev/null 2>&1; then
+    echo "mercury-input-apply: niri did not reload (is it running?)" >&2
+  fi
+}
+
+case "${1:-}" in
+  "")
+    write_file
+    ;;
+  --dry-run)
+    (($# == 1)) || usage
+    echo "would write $FILE:"
+    render
+    ;;
+  get)
+    (($# == 2)) || usage
+    known_key "$2" || usage
+    get "$2"
+    ;;
+  set)
+    shift
+    dry_run=0
+    if [[ ${1:-} == --dry-run ]]; then
+      dry_run=1
+      shift
+    fi
+    (($# == 2)) || usage
+    known_key "$1" || usage
+    if ! valid_value "$1" "$2"; then
+      echo "mercury-input-apply: bad value for $1: $2" >&2
+      exit 2
+    fi
+    if ((dry_run)); then
+      echo "would set $1=$2 in $STATE"
+      exit 0
+    fi
+    mkdir -p "$(dirname "$STATE")"
+    [[ -f $STATE ]] || : >"$STATE"
+    tmp=$(mktemp "$STATE.XXXXXX")
+    awk -F= -v k="$1" '$1 != k' "$STATE" >"$tmp"
+    if [[ -n $2 ]]; then printf '%s=%s\n' "$1" "$2" >>"$tmp"; fi
+    mv -f "$tmp" "$STATE"
+    write_file
+    ;;
+  *) usage ;;
+esac

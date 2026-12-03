@@ -1,0 +1,308 @@
+#!/usr/bin/env bash
+# Send a desktop notification with Mercury's extra hints, read by Services/Notifier.qml:
+#   --exec <program> [args...]      clicking the card runs this argv (never a shell string)
+#   --action <label> <program> [words...]   up to three buttons, each an argv; the card
+#                                   click runs the first. --with <args...> appends the
+#                                   rest of the line to every action's argv.
+#   --sticky                        stays until clicked or closed, without critical's alarm
+#   -g/--glyph <glyph>              a Nerd Font glyph for the icon slot
+# The default sender name is "mercury-action": such toasts stand alone (no deck) and
+# get through Do Not Disturb, like Omarchy's own confirmations. Pass --app-name to send
+# as an app instead. Every notification from this script carries mercury-trust, the
+# token in ~/.local/state/mercury/notifications/trust (created on first use, mode 0600):
+# only a token-carrying sender may set click commands or skip Do Not Disturb. Put --
+# before a headline that starts with a dash.
+#
+# It calls org.freedesktop.Notifications.Notify through busctl, so the headline and
+# description are typed D-Bus strings that can never turn into options or hints; when
+# busctl is missing it falls back to notify-send with `--` before the text.
+# Ported from omarchy/bin/omarchy-notification-send.
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'EOF'
+Usage: mercury-notify [--app-name <name>] [-g <glyph>] [-u <low|normal|critical>] [-i <icon>]
+                      [-t <ms>] [-r <id>] [-p] [--transient] [--sticky] [--image <path>]
+                      [--dry-run] <headline> [description]
+                      [--exec <program> [args...] | --action <label> <program> [words...]... [--with <args...>]]
+EOF
+  exit 2
+}
+
+die() {
+  echo "mercury-notify: $*" >&2
+  exit 2
+}
+
+headline=""
+description=""
+glyph=""
+urgency="low"
+app_name="mercury-action"
+app_icon=""
+image=""
+expire_timeout=-1
+replaces_id=0
+print_id=0
+transient=0
+sticky=0
+dry_run=0
+exec_args=()
+exec_present=0
+action_labels=()
+action_words=()
+with_args=()
+consumed=0
+
+# A known option, as `--flag value` or `--flag=value`. Returns 1 for anything else.
+parse_option() {
+  local opt val nargs
+  if [[ $1 == --?*=* ]]; then
+    opt=${1%%=*}
+    val=${1#*=}
+    nargs=1
+  else
+    opt=$1
+    val=${2-}
+    nargs=2
+  fi
+
+  case $1 in
+  -p | --print-id) print_id=1; consumed=1; return 0 ;;
+  --transient) transient=1; consumed=1; return 0 ;;
+  --sticky) sticky=1; consumed=1; return 0 ;;
+  --dry-run) dry_run=1; consumed=1; return 0 ;;
+  esac
+
+  case $opt in
+  -g | --glyph | -u | --urgency | --app-name | -i | --icon | --image | -r | --replace-id | -t | --expire-time) ;;
+  *) return 1 ;;
+  esac
+
+  if ((nargs == 2)) && (($# < 2)); then
+    die "missing value for $opt"
+  fi
+
+  case $opt in
+  -g | --glyph) glyph=$val ;;
+  -u | --urgency) urgency=$val ;;
+  --app-name) app_name=$val ;;
+  -i | --icon) app_icon=$val ;;
+  --image) image=$val ;;
+  -r | --replace-id)
+    [[ $val =~ ^[0-9]+$ ]] || die "invalid $opt value (numeric id expected): $val"
+    replaces_id=$val
+    ;;
+  -t | --expire-time)
+    [[ $val =~ ^-?[0-9]+$ ]] || die "invalid $opt value (milliseconds expected): $val"
+    expire_timeout=$val
+    ;;
+  esac
+
+  consumed=$nargs
+  return 0
+}
+
+known_flag() {
+  case $1 in
+  -g | --glyph | -u | --urgency | --app-name | -i | --icon | -t | --expire-time | --image | -r | --replace-id) return 0 ;;
+  -p | --print-id | --transient | --sticky | --dry-run | --exec | --action | --with) return 0 ;;
+  --glyph=* | --urgency=* | --app-name=* | --icon=* | --expire-time=* | --image=* | --replace-id=*) return 0 ;;
+  esac
+  return 1
+}
+
+# JSON array of the given words, every byte kept (NUL-delimited into jq).
+json_argv() {
+  if (($# == 0)); then
+    printf '[]'
+  else
+    printf '%s\0' "$@" | jq -Rsc 'split("\u0000")[:-1]'
+  fi
+}
+
+# The trust token: Mercury's shell reads this private file (mode 0600), and a
+# notification that carries its token may set click commands and pass Do Not
+# Disturb. Created on first use; a token is 32 lowercase hex digits.
+trust_file=${XDG_STATE_HOME:-$HOME/.local/state}/mercury/notifications/trust
+
+read_trust() {
+  local tok
+  [[ -f $trust_file && ! -L $trust_file ]] || return 1
+  tok=$(<"$trust_file") || return 1
+  [[ $tok =~ ^[0-9a-f]{32}$ ]] || return 1
+  printf '%s' "$tok"
+}
+
+trust_token() {
+  local tok
+  if tok=$(read_trust); then
+    printf '%s' "$tok"
+    return 0
+  fi
+  if ((dry_run)); then
+    printf '%s' "<trust-token>"
+    return 0
+  fi
+  [[ -L $trust_file ]] && die "$trust_file is a symlink; remove it to create a trust token"
+  mkdir -p -m 700 -- "$(dirname -- "$trust_file")"
+  tok=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  [[ $tok =~ ^[0-9a-f]{32}$ ]] || die "could not make a trust token"
+  # Written in place, so a shell that already watches the file sees the new token.
+  (umask 077 && printf '%s\n' "$tok" >"$trust_file") || die "could not write $trust_file"
+  printf '%s' "$tok"
+}
+
+# Help only before the headline: afterwards "--help" is text.
+while (($# > 0)); do
+  if [[ $1 == "-h" || $1 == "--help" ]]; then
+    usage
+  elif parse_option "$@"; then
+    shift "$consumed"
+  else
+    break
+  fi
+done
+
+(($# >= 1)) || usage
+dashdash=0
+if [[ $1 == "--" ]]; then
+  shift
+  dashdash=1
+fi
+(($# >= 1)) || usage
+# Without "--", a dash-led word here is an option the headline is missing before (or
+# an unknown one): say so rather than sending it as the headline.
+if ((!dashdash)) && [[ $1 == -* ]]; then
+  die "unknown option or a missing headline: $1 (put the headline first, or use -- before a headline that starts with -)"
+fi
+headline=$1
+shift
+
+# The description is the next positional, even when it starts with a dash ("-50% off").
+if (($# > 0)) && ! known_flag "$1"; then
+  description=$1
+  shift
+fi
+
+while (($# > 0)); do
+  if [[ $1 == "--exec" ]]; then
+    # The rest of the line is the click command's argv, run as-is, never re-parsed.
+    shift
+    exec_args=("$@")
+    exec_present=1
+    break
+  elif [[ $1 == "--action" ]]; then
+    shift
+    if (($# < 2)) || [[ -z $1 || -z $2 ]]; then
+      die "--action needs a label and a command: --action <label> <program> [words...]"
+    fi
+    label=$1
+    shift
+    words=()
+    while (($# > 0)) && [[ $1 != "--action" && $1 != "--with" && $1 != "--exec" ]]; do
+      words+=("$1")
+      shift
+    done
+    if ((${#words[@]} == 1)) && [[ ${words[0]} == *[[:space:]]* ]]; then
+      die "--action takes the command as separate words, not one quoted string"
+    fi
+    action_labels+=("$label")
+    action_words+=("$(json_argv "${words[@]}")")
+  elif [[ $1 == "--with" ]]; then
+    shift
+    with_args=("$@")
+    break
+  elif parse_option "$@"; then
+    shift "$consumed"
+  else
+    echo "mercury-notify: unknown option: $1" >&2
+    usage
+  fi
+done
+
+case $urgency in
+low) urgency_byte=0 ;;
+normal) urgency_byte=1 ;;
+critical) urgency_byte=2 ;;
+*) die "unknown urgency: $urgency (use low, normal or critical)" ;;
+esac
+
+# a{sv} hints as busctl triples (key, type, value).
+hints=(urgency y "$urgency_byte")
+[[ -n $glyph ]] && hints+=(mercury-glyph s "$glyph")
+[[ -n $image ]] && hints+=(image-path s "$image")
+((transient)) && hints+=(transient b true)
+((sticky)) && hints+=(mercury-sticky b true)
+hints+=(mercury-trust s "$(trust_token)")
+
+if ((exec_present)); then
+  if ((${#exec_args[@]} == 0)) || [[ -z ${exec_args[0]} ]]; then
+    die "--exec needs a command: --exec <program> [args...]"
+  fi
+  if ((${#exec_args[@]} == 1)) && [[ ${exec_args[0]} == *[[:space:]]* ]]; then
+    die "--exec takes the command as separate words, not one quoted string"
+  fi
+  [[ ${exec_args[0]} == -* ]] && die "--exec program may not start with '-'"
+  hints+=(mercury-exec-argv s "$(json_argv "${exec_args[@]}")")
+fi
+
+if ((${#action_labels[@]} > 0)); then
+  ((exec_present)) && die "--exec and --action cannot be combined: the card click runs the first action"
+  ((${#action_labels[@]} <= 3)) || die "a notification takes at most 3 actions"
+  with_json=$(json_argv "${with_args[@]}")
+  actions_json=$(for i in "${!action_labels[@]}"; do
+    jq -nc --arg label "${action_labels[i]}" --argjson words "${action_words[i]}" --argjson with "$with_json" \
+      '{label: $label, argv: ($words + $with)}'
+  done | jq -sc '.')
+  hints+=(mercury-actions s "$actions_json")
+  hints+=(mercury-exec-argv s "$(jq -c '.[0].argv' <<<"$actions_json")")
+elif ((${#with_args[@]} > 0)); then
+  die "--with gives arguments to --action; it needs at least one --action before it"
+fi
+
+hint_count=$((${#hints[@]} / 3))
+
+if command -v busctl >/dev/null 2>&1; then
+  cmd=(
+    busctl --user -- call
+    org.freedesktop.Notifications /org/freedesktop/Notifications
+    org.freedesktop.Notifications Notify susssasa{sv}i
+    "$app_name" "$replaces_id" "$app_icon" "$headline" "$description"
+    0
+    "$hint_count" "${hints[@]}"
+    "$expire_timeout"
+  )
+elif command -v notify-send >/dev/null 2>&1; then
+  cmd=(notify-send --app-name="$app_name" --urgency="$urgency" --expire-time="$expire_timeout")
+  [[ -n $app_icon ]] && cmd+=(--icon="$app_icon")
+  ((replaces_id > 0)) && cmd+=(--replace-id="$replaces_id")
+  ((print_id)) && cmd+=(--print-id)
+  for ((i = 3; i < ${#hints[@]}; i += 3)); do
+    case ${hints[i + 1]} in
+    s) cmd+=("--hint=string:${hints[i]}:${hints[i + 2]}") ;;
+    b) cmd+=("--hint=boolean:${hints[i]}:${hints[i + 2]}") ;;
+    esac
+  done
+  cmd+=(-- "$headline")
+  [[ -n $description ]] && cmd+=("$description")
+else
+  echo "mercury-notify: needs busctl (systemd) or notify-send (libnotify)" >&2
+  exit 1
+fi
+
+if ((dry_run)); then
+  printf '%q ' "${cmd[@]}"
+  printf '\n'
+  exit 0
+fi
+
+if [[ ${cmd[0]} == "busctl" ]]; then
+  out=$("${cmd[@]}")
+  if ((print_id)); then
+    # busctl prints the UINT32 reply as "u <id>".
+    printf '%s\n' "${out##* }"
+  fi
+else
+  "${cmd[@]}"
+fi

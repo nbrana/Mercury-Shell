@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Pick packages to install with fzf, then install them. Interactive; run it in a terminal
+# (Install > Package and Install > AUR do).
+#   mercury-pkg-install          official repositories (pacman -Slq), installed with mercury-pkg-add
+#   mercury-pkg-install --aur    the AUR as well (yay -Slqa), installed with mercury-pkg-aur-add
+# Tab marks several packages; the preview shows pacman -Si / yay -Si for the one under the cursor.
+# Usage: mercury-pkg-install [--aur] [--dry-run]
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-pkg-install [--aur] [--dry-run]" >&2
+  exit 2
+}
+
+aur=0
+dry=()
+for arg in "$@"; do
+  case "$arg" in
+    --aur) aur=1 ;;
+    --dry-run) dry=(--dry-run) ;;
+    *) usage ;;
+  esac
+done
+
+if ! command -v fzf >/dev/null 2>&1; then
+  echo "fzf is needed to pick packages. Install it: mercury-pkg-add fzf" >&2
+  exit 1
+fi
+
+if (( aur )); then
+  if ! command -v yay >/dev/null 2>&1; then
+    echo "yay is not installed yet. It will be bootstrapped from the AUR when you install a package."
+    echo "Searching the AUR needs yay, so it is set up first."
+    mercury-pkg-aur-add "${dry[@]}" yay-bin || exit 1
+    command -v yay >/dev/null 2>&1 || exit 0
+  fi
+  list=(yay -Slqa)
+  preview='yay -Si -- {1} 2>/dev/null'
+  header="AUR packages (Tab marks several, Enter installs)"
+else
+  list=(pacman -Slq)
+  preview='pacman -Si -- {1} 2>/dev/null'
+  header="Official packages (Tab marks several, Enter installs)"
+fi
+
+mapfile -t picked < <("${list[@]}" | sort -u | fzf --multi --header "$header" \
+  --preview "$preview" --preview-window 'right,60%,wrap' || true)
+
+if (( ${#picked[@]} == 0 )); then
+  echo "Nothing picked."
+  exit 0
+fi
+
+if (( aur )); then
+  mercury-pkg-aur-add "${dry[@]}" "${picked[@]}"
+else
+  mercury-pkg-add "${dry[@]}" "${picked[@]}"
+fi

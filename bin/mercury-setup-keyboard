@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Keyboard layouts for niri (port of omarchy-setup-keyboard). With no arguments it asks in the
+# Mercury menu: first the layouts (Tab marks several, in the order you mark them; the first is
+# the default), then the key that switches between them. The result is the `keyboard { xkb }`
+# fragment of ~/.config/mercury/niri/input.kdl (mercury-setup-niri-input), and niri reloads.
+#   list                         every layout and variant, as "Name [layout:variant]"
+#   current                      the layouts set here, e.g. "us,de:nodeadkeys" (empty: niri's default)
+#   set <l[:v],...> [options]    set layouts without asking; options is an XKB options string
+#   reset                        remove the fragment (back to the system layout)
+# Usage: mercury-setup-keyboard [--dry-run] [list | current | set ... | reset]
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-setup-keyboard [--dry-run] [list | current | set <layout[:variant],...> [xkb-options] | reset]" >&2
+  exit 2
+}
+
+rules=/usr/share/X11/xkb/rules/base.lst
+dry=()
+if [[ ${1:-} == --dry-run ]]; then dry=(--dry-run); shift; fi
+
+list() {
+  [[ -r $rules ]] || { echo "No XKB rules at $rules (package xkeyboard-config)" >&2; exit 1; }
+  awk '
+    /^! / { section = $2; next }
+    section == "layout" && NF >= 2 { name = $1; $1 = ""; sub(/^ +/, ""); printf "%s [%s]\n", $0, name }
+    section == "variant" && NF >= 3 {
+      v = $1; l = $2; sub(/:$/, "", l); $1 = ""; $2 = ""; sub(/^ +/, ""); printf "%s [%s:%s]\n", $0, l, v }
+  ' "$rules"
+}
+
+current() {
+  local frag
+  frag=$(mercury-setup-niri-input get keyboard input 2>/dev/null) || { echo ""; return 0; }
+  local layouts variants
+  layouts=$(sed -nE 's/^[[:space:]]*layout "([^"]*)".*/\1/p' <<<"$frag")
+  variants=$(sed -nE 's/^[[:space:]]*variant "([^"]*)".*/\1/p' <<<"$frag")
+  local -a l v out
+  IFS=, read -r -a l <<<"$layouts"
+  IFS=, read -r -a v <<<"$variants"
+  local i
+  for i in "${!l[@]}"; do
+    if [[ -n ${v[i]:-} ]]; then out+=("${l[i]}:${v[i]}"); else out+=("${l[i]}"); fi
+  done
+  (IFS=,; echo "${out[*]:-}")
+}
+
+# Writes the fragment for "us,de:nodeadkeys" and an options string.
+apply() {
+  local spec=$1 options=${2:-} item layouts=() variants=() any_variant=false
+  IFS=, read -r -a items <<<"$spec"
+  ((${#items[@]} > 0)) || usage
+  for item in "${items[@]}"; do
+    [[ $item =~ ^[a-z][a-z0-9_-]*(:[A-Za-z0-9_-]+)?$ ]] || { echo "Bad layout: $item" >&2; exit 2; }
+    layouts+=("${item%%:*}")
+    if [[ $item == *:* ]]; then variants+=("${item#*:}"); any_variant=true; else variants+=(""); fi
+  done
+  [[ -z $options || $options =~ ^[A-Za-z0-9_:,+-]+$ ]] || { echo "Bad XKB options: $options" >&2; exit 2; }
+  {
+    echo "keyboard {"
+    echo "    xkb {"
+    echo "        layout \"$(IFS=,; echo "${layouts[*]}")\""
+    $any_variant && echo "        variant \"$(IFS=,; echo "${variants[*]}")\""
+    [[ -n $options ]] && echo "        options \"$options\""
+    echo "    }"
+    echo "}"
+  } | mercury-setup-niri-input "${dry[@]}" set keyboard input -
+  ((${#dry[@]})) && return 0
+  command -v notify-send >/dev/null 2>&1 && notify-send -a Mercury -t 2500 "Keyboard layouts" "$(IFS=,; echo "${layouts[*]}")" || true
+}
+
+interactive() {
+  local picked cur spec="" line options=""
+  cur=$(current)
+  picked=$(list | mercury-pick --multi "Keyboard layouts${cur:+ (now: $cur)}. Tab marks, in order; the first is the default" -) || exit 0
+  while IFS= read -r line; do
+    [[ $line =~ \[([^]]+)\]$ ]] || continue
+    spec+=${spec:+,}${BASH_REMATCH[1]}
+  done <<<"$picked"
+  [[ -n $spec ]] || exit 0
+  if [[ $spec == *,* ]]; then
+    line=$(mercury-pick "Switch layouts with" \
+      "Alt+Shift [grp:alt_shift_toggle]" "Super+Space [grp:win_space_toggle]" \
+      "Caps Lock [grp:caps_toggle]" "Both Shift keys [grp:shifts_toggle]" \
+      "Only the niri keybinding [none]") || exit 0
+    [[ $line =~ \[([^]]+)\]$ ]] && options=${BASH_REMATCH[1]}
+    [[ $options == none ]] && options=""
+  fi
+  apply "$spec" "$options"
+}
+
+case ${1:-} in
+  "") interactive ;;
+  list) (($# == 1)) || usage; list ;;
+  current) (($# == 1)) || usage; current ;;
+  set) (($# == 2 || $# == 3)) || usage; apply "$2" "${3:-}" ;;
+  reset) (($# == 1)) || usage; mercury-setup-niri-input "${dry[@]}" unset keyboard ;;
+  *) usage ;;
+esac

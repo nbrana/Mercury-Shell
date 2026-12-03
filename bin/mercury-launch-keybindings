@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Print keybindings of a terminal program as "keys<TAB>description" lines, for the menu's
+# Learn > Tmux and Learn > Herdr views. Read-only.
+#   tmux    the bindings of the running server (or a temporary one): the prefix and root
+#           tables, with the note tmux keeps for each (list-keys -N), else the bound command
+#   herdr   herdr's actions (herdr --default-config), with the user's config overriding them
+# Usage: mercury-launch-keybindings tmux | herdr
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-launch-keybindings tmux | herdr" >&2
+  exit 2
+}
+(($# == 1)) || usage
+
+tmux_keys() {
+  command -v tmux >/dev/null 2>&1 || exit 1
+  local prefix
+  prefix=$(tmux start-server \; show-options -gv prefix 2>/dev/null || echo C-b)
+  # Notes first (tmux describes its default bindings), then the raw table for the rest.
+  {
+    tmux start-server \; list-keys -N 2>/dev/null | awk -F '  +' 'NF >= 2 && $1 != "" { printf "%s\t%s\n", $1, $2 }'
+    tmux start-server \; list-keys 2>/dev/null | awk -v p="$prefix" '
+      $1 == "bind-key" {
+        i = 2; if ($i == "-r") i++
+        if ($i != "-T") next
+        table = $(i + 1); key = $(i + 2)
+        cmd = ""; for (j = i + 3; j <= NF; j++) cmd = cmd (cmd == "" ? "" : " ") $j
+        if (table == "prefix") k = p " " key
+        else if (table == "root") k = key
+        else next
+        gsub(/\\/, "", k)
+        printf "%s\t%s\n", k, cmd
+      }'
+  } | awk -F '\t' '!seen[$1]++'
+}
+
+herdr_keys() {
+  command -v herdr >/dev/null 2>&1 || exit 1
+  local config=${HERDR_CONFIG_PATH:-${XDG_CONFIG_HOME:-$HOME/.config}/herdr/config.toml}
+  [[ -f $config ]] || config=/dev/null
+  # Defaults appear as commented `# action = "binding"` lines; the user's file overrides them.
+  {
+    herdr --default-config 2>/dev/null | sed -nE 's/^[[:space:]]*#[[:space:]]*([a-z_]+)[[:space:]]*=[[:space:]]*"([^"]*)".*/D\t\1\t\2/p'
+    sed -nE 's/^[[:space:]]*([a-z_]+)[[:space:]]*=[[:space:]]*"([^"]*)".*/U\t\1\t\2/p' "$config"
+  } | awk -F '\t' '
+    { val[$2] = $3; if (!($2 in order)) { order[$2] = ++n; names[n] = $2 } }
+    END {
+      for (i = 1; i <= n; i++) {
+        a = names[i]; if (val[a] == "") continue
+        label = a; gsub(/_/, " ", label); label = toupper(substr(label, 1, 1)) substr(label, 2)
+        printf "%s\t%s\n", val[a], label
+      }
+    }'
+}
+
+case $1 in
+  tmux) tmux_keys ;;
+  herdr) herdr_keys ;;
+  *) usage ;;
+esac

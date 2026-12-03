@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# mercury-niri-gaps: window gaps on, off, toggled, or set to custom sizes.
+# Port of omarchy-hyprland-window-gaps-toggle. Writes ~/.config/mercury/niri/gaps.kdl, which
+# niri/mercury.kdl includes after its layout block, then asks niri to reload.
+#   on       remove the override: mercury.kdl's gaps (5 inner, 5 struts) and border apply
+#   off      no gaps, no struts and no border (Omarchy's window-no-gaps)
+#   toggle   off when gaps are on, on when they are off
+#   set INNER [OUTER]   custom inner gap and outer strut, in logical pixels (OUTER defaults
+#            to INNER); the border is kept
+#   status   prints on, off or "custom INNER OUTER"
+# Usage: mercury-niri-gaps [--dry-run] on|off|toggle|status|set INNER [OUTER]
+set -euo pipefail
+
+FILE="${XDG_CONFIG_HOME:-$HOME/.config}/mercury/niri/gaps.kdl"
+
+usage() {
+  echo "Usage: mercury-niri-gaps [--dry-run] on|off|toggle|status|set INNER [OUTER]" >&2
+  exit 2
+}
+
+# The state is the first line of the file: "// mercury-gaps: on|off|custom I O".
+current() {
+  local line
+  if [[ -f $FILE ]]; then
+    line=$(head -n 1 "$FILE")
+    if [[ $line =~ ^//\ mercury-gaps:\ (off|on)$ ]]; then
+      echo "${BASH_REMATCH[1]}"
+      return
+    fi
+    if [[ $line =~ ^//\ mercury-gaps:\ custom\ ([0-9]+)\ ([0-9]+)$ ]]; then
+      echo "custom ${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+      return
+    fi
+  fi
+  echo on
+}
+
+dry_run=0
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=1
+  shift
+fi
+
+inner="" outer=""
+case "${1:-}" in
+  status)
+    (($# == 1)) || usage
+    current
+    exit 0
+    ;;
+  on | off)
+    (($# == 1)) || usage
+    want="$1"
+    ;;
+  toggle)
+    (($# == 1)) || usage
+    if [[ $(current) == off ]]; then want=on; else want=off; fi
+    ;;
+  set)
+    (($# == 2 || $# == 3)) || usage
+    inner="$2"
+    outer="${3:-$2}"
+    [[ $inner =~ ^[0-9]{1,3}$ && $outer =~ ^[0-9]{1,3}$ ]] || {
+      echo "mercury-niri-gaps: sizes are whole numbers from 0 to 999" >&2
+      exit 2
+    }
+    want=custom
+    ;;
+  *) usage ;;
+esac
+
+render() {
+  case "$want" in
+    on)
+      echo "// mercury-gaps: on"
+      echo "// Mercury: window gaps. Written by mercury-niri-gaps. Empty: niri/mercury.kdl's gaps apply."
+      ;;
+    off)
+      echo "// mercury-gaps: off"
+      echo "// Mercury: window gaps. Written by mercury-niri-gaps. No gaps, struts or border."
+      echo "layout {"
+      echo "    gaps 0"
+      echo "    struts {"
+      echo "        left 0"
+      echo "        right 0"
+      echo "        top 0"
+      echo "        bottom 0"
+      echo "    }"
+      echo "    border {"
+      echo "        off"
+      echo "    }"
+      echo "}"
+      ;;
+    custom)
+      echo "// mercury-gaps: custom $inner $outer"
+      echo "// Mercury: window gaps. Written by mercury-niri-gaps."
+      echo "layout {"
+      echo "    gaps $inner"
+      echo "    struts {"
+      echo "        left $outer"
+      echo "        right $outer"
+      echo "        top $outer"
+      echo "        bottom $outer"
+      echo "    }"
+      echo "}"
+      ;;
+  esac
+}
+
+if ((dry_run)); then
+  echo "would write $FILE:"
+  render
+  exit 0
+fi
+
+mkdir -p "$(dirname "$FILE")"
+tmp=$(mktemp "$FILE.XXXXXX")
+render >"$tmp"
+chmod 644 "$tmp"
+mv -f "$tmp" "$FILE"
+
+# niri watches included files; the reload is a nudge and fails when niri is not running.
+if ! niri msg action load-config-file >/dev/null 2>&1; then
+  echo "mercury-niri-gaps: niri did not reload (is it running?)" >&2
+fi
+
+current

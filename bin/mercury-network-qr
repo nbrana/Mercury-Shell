@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# Make a Wi-Fi sharing QR code (WIFI:T:...;S:...;P:...;;) for a saved NetworkManager network.
+# Read-only. Needs qrencode.
+#
+# Usage: mercury-network-qr [--meta] [--ascii] [<interface>]
+#   default      a square matrix of 0/1 rows, one per line (the shell draws it)
+#   --meta       first line "meta<TAB>iface<TAB>security<TAB>ssid" (security WPA, WEP or nopass)
+#   --ascii      print the code itself in the terminal (qrencode -t UTF8) instead of a matrix
+#   <interface>  the Wi-Fi device to share; default: the route's device, else the first
+#                connected Wi-Fi device
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-network-qr [--meta] [--ascii] [<interface>]" >&2
+  exit 2
+}
+
+interface="" emit_meta=false ascii=false
+for arg in "$@"; do
+  case "$arg" in
+    --meta) emit_meta=true ;;
+    --ascii) ascii=true ;;
+    -h | --help) usage ;;
+    -*) usage ;;
+    *) [[ -z $interface ]] || usage; interface=$arg ;;
+  esac
+done
+
+command -v qrencode >/dev/null 2>&1 || { echo "Install qrencode to share Wi-Fi as a QR code" >&2; exit 1; }
+command -v nmcli >/dev/null 2>&1 || { echo "nmcli is missing: install networkmanager" >&2; exit 1; }
+
+if [[ -z $interface ]]; then
+  route_device=$(ip route get 1.1.1.1 2>/dev/null |
+    awk '{ for (i = 1; i <= NF; i++) if ($i == "dev") { print $(i + 1); exit } }' || true)
+  if [[ -n $route_device && -d /sys/class/net/$route_device/wireless ]]; then
+    interface=$route_device
+  else
+    interface=$(LC_ALL=C nmcli -t -f DEVICE,TYPE,STATE device status 2>/dev/null |
+      awk -F: '$2 == "wifi" && $3 ~ /^connected/ { print $1; exit }')
+  fi
+fi
+[[ -n $interface ]] || { echo "No active Wi-Fi connection" >&2; exit 1; }
+[[ $interface =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]*$ ]] || { echo "Bad interface name: $interface" >&2; exit 2; }
+
+uuid=$(nmcli --get-values GENERAL.CON-UUID device show "$interface" 2>/dev/null | head -n 1 || true)
+if [[ -z $uuid || $uuid == "--" ]]; then
+  if command -v iwctl >/dev/null 2>&1 && iwctl station "$interface" show >/dev/null 2>&1; then
+    echo "This Wi-Fi is run by iwd, which keeps its passwords root-only; NetworkManager is needed to share it" >&2
+  else
+    echo "No active Wi-Fi connection" >&2
+  fi
+  exit 1
+fi
+
+mapfile -t fields < <(nmcli --show-secrets --escape no --get-values \
+  802-11-wireless.ssid,802-11-wireless-security.key-mgmt,802-11-wireless-security.psk,802-11-wireless.hidden,802-11-wireless-security.wep-key0 \
+  connection show uuid "$uuid" 2>/dev/null || true)
+
+ssid=${fields[0]:-}
+key_management=${fields[1]:-}
+password=${fields[2]:-}
+hidden=${fields[3]:-no}
+wep_key=${fields[4]:-}
+
+[[ -n $ssid ]] || { echo "Could not read the Wi-Fi name" >&2; exit 1; }
+if [[ $key_management == *eap* || $key_management == *ieee8021x* ]]; then
+  echo "Enterprise Wi-Fi cannot be shared with a password QR code" >&2
+  exit 1
+fi
+
+escape_wifi_qr() {
+  # Quoted replacements: bash treats a bare backslash in the replacement as a quote.
+  local value=$1 bs='\'
+  value=${value//"$bs"/"$bs$bs"}
+  value=${value//;/"$bs;"}
+  value=${value//,/"$bs,"}
+  value=${value//:/"$bs:"}
+  value=${value//\"/"$bs\""}
+  printf '%s' "$value"
+}
+
+if [[ -n $key_management && $key_management != none ]]; then
+  [[ -n $password ]] || { echo "Could not read the Wi-Fi password" >&2; exit 1; }
+  security=WPA
+elif [[ -n $wep_key ]]; then
+  password=$wep_key
+  security=WEP
+else
+  security=nopass
+  password=""
+fi
+
+payload="WIFI:T:$security;S:$(escape_wifi_qr "$ssid");P:$(escape_wifi_qr "$password");"
+[[ $hidden == yes ]] && payload+="H:true;"
+payload+=";"
+
+[[ $emit_meta == true ]] && printf 'meta\t%s\t%s\t%s\n' "$interface" "$security" "$ssid"
+
+if [[ $ascii == true ]]; then
+  printf '%s' "$payload" | qrencode --type UTF8 --margin 2 --output -
+  exit 0
+fi
+
+# qrencode's ASCII output uses two characters per module; fold each pair into one 0/1.
+# Margin 4 is the quiet zone the spec asks for.
+while IFS= read -r line; do
+  row=""
+  for (( column = 0; column < ${#line}; column += 2 )); do
+    [[ ${line:column:2} == *#* ]] && row+=1 || row+=0
+  done
+  printf '%s\n' "$row"
+done < <(printf '%s' "$payload" | qrencode --type ASCII --margin 4 --output -)

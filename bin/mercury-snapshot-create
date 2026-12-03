@@ -1,23 +1,39 @@
 #!/usr/bin/env bash
-# Create a root snapshot now. Wraps omarchy-snapshot create, which is Hyprland-free.
-# Usage: mercury-snapshot-create [--dry-run]
+# Create a root snapshot now with snapper (sudo asks, so run it in a terminal; the menu row does).
+# Native replacement for omarchy-snapshot create: no Omarchy needed.
+# Usage: mercury-snapshot-create [--dry-run] [description]
+# Exit: 0 created (or would be), 1 snapper missing or failed, 2 usage.
 set -euo pipefail
 
-dry_run=0
-case "${1:-}" in
-  "") ;;
-  --dry-run) dry_run=1 ;;
-  *) echo "Usage: mercury-snapshot-create [--dry-run]" >&2; exit 2 ;;
-esac
+usage() {
+  echo "Usage: mercury-snapshot-create [--dry-run] [description]" >&2
+  exit 2
+}
 
-if ! command -v omarchy-snapshot >/dev/null 2>&1; then
-  echo "omarchy-snapshot is missing (Omarchy's package). Snapper alone: sudo snapper -c root create -d 'manual'" >&2
+dry_run=0
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    -h | --help) usage ;;
+    -*) usage ;;
+    *) args+=("$arg") ;;
+  esac
+done
+(( ${#args[@]} <= 1 )) || usage
+desc=manual
+(( ${#args[@]} == 1 )) && desc=${args[0]}
+
+if ! command -v snapper >/dev/null 2>&1; then
+  echo "snapper is missing. Install it: mercury-pkg-add snapper" >&2
+  echo "Then create the root config once: sudo snapper -c root create-config /" >&2
   exit 1
 fi
 
 if (( dry_run )); then
-  echo "would run: omarchy-snapshot create"
+  echo "would run: sudo snapper -c root create -d $desc"
   exit 0
 fi
 
-omarchy-snapshot create
+sudo snapper -c root create -d "$desc"
+echo "Snapshot created: $desc"

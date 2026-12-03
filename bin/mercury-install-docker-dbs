@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Run MariaDB, PostgreSQL and Redis as Docker containers for development, with a generated
+# password kept in ~/.config/mercury/dev-dbs.env (mode 600). Containers restart with Docker and
+# keep their data in named volumes. Needs a working docker (mercury-setup-docker sudoless, or
+# run it with sudo docker by setting that up first).
+# Usage: mercury-install-docker-dbs [--dry-run]
+# Exit: 0 done (or would be), 1 docker not usable or failed, 2 usage.
+set -euo pipefail
+
+dry_run=0
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry_run=1 ;;
+  *) echo "Usage: mercury-install-docker-dbs [--dry-run]" >&2; exit 2 ;;
+esac
+
+env_file=$HOME/.config/mercury/dev-dbs.env
+
+if (( dry_run )); then
+  echo "would run: docker run -d --name mercury-postgres --restart unless-stopped -p 5432:5432 postgres"
+  echo "would run: docker run -d --name mercury-mariadb --restart unless-stopped -p 3306:3306 mariadb"
+  echo "would run: docker run -d --name mercury-redis --restart unless-stopped -p 6379:6379 redis"
+  echo "would write the generated password to $env_file (mode 600)"
+  exit 0
+fi
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "docker is not installed. Install it: mercury-install-service docker" >&2
+  exit 1
+fi
+if ! docker info >/dev/null 2>&1; then
+  echo "docker cannot be reached. Enable it (mercury-install-service docker) and allow your user (mercury-setup-docker sudoless)." >&2
+  exit 1
+fi
+
+mkdir -p -- "$(dirname -- "$env_file")"
+if [[ ! -s $env_file ]]; then
+  pw=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
+  umask 077
+  printf 'MERCURY_DEV_DB_PASSWORD=%s\n' "$pw" >"$env_file"
+fi
+chmod 600 -- "$env_file"
+# shellcheck disable=SC1090
+source "$env_file"
+
+# run_db NAME IMAGE PORT VOLUME DATA_DIR [docker run options...]
+run_db() {
+  local name=$1 image=$2 port=$3 volume=$4 data_dir=$5
+  shift 5
+  if docker container inspect "$name" >/dev/null 2>&1; then
+    docker start "$name" >/dev/null
+    echo "Already created: $name (started)"
+    return 0
+  fi
+  docker run -d --name "$name" --restart unless-stopped -p "127.0.0.1:$port:$port" \
+    -v "$volume:$data_dir" "$@" "$image" >/dev/null
+  echo "Created: $name on 127.0.0.1:$port"
+}
+
+run_db mercury-postgres postgres 5432 mercury-postgres-data /var/lib/postgresql/data \
+  -e "POSTGRES_PASSWORD=$MERCURY_DEV_DB_PASSWORD"
+run_db mercury-mariadb mariadb 3306 mercury-mariadb-data /var/lib/mysql \
+  -e "MARIADB_ROOT_PASSWORD=$MERCURY_DEV_DB_PASSWORD"
+run_db mercury-redis redis 6379 mercury-redis-data /data
+echo "Password: $env_file"

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# mercury-niri-window-pop: pop the focused window out of the tiling (Super+O), as Omarchy's
+# window pop does: float it at a fixed size, centred on its output. Run it on a floating
+# window to put it back in the tiling. niri has no pinning across workspaces, so the window
+# floats on its own workspace only.
+# Usage: mercury-niri-window-pop [WIDTH HEIGHT]   (default 1300 900, in logical pixels,
+#        clamped to 90% of the output)
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-niri-window-pop [WIDTH HEIGHT]" >&2
+  exit 2
+}
+
+(($# == 0 || $# == 2)) || usage
+width=${1:-1300}
+height=${2:-900}
+[[ $width =~ ^[0-9]+$ && $height =~ ^[0-9]+$ && $width -gt 0 && $height -gt 0 ]] || usage
+
+for tool in niri jq; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "mercury-niri-window-pop: needs $tool" >&2; exit 1; }
+done
+
+win=$(niri msg -j focused-window)
+[[ $win != null ]] || exit 0
+id=$(jq -r '.id' <<<"$win")
+
+if [[ $(jq -r '.is_floating' <<<"$win") == true ]]; then
+  niri msg action move-window-to-tiling --id "$id" >/dev/null
+  exit 0
+fi
+
+# Keep the popped window inside the output.
+read -r ow oh < <(niri msg -j focused-output | jq -r '"\((.logical.width // 0) | floor) \((.logical.height // 0) | floor)"')
+if [[ $ow =~ ^[0-9]+$ && $ow -gt 0 ]]; then
+  ((width <= ow * 9 / 10)) || width=$((ow * 9 / 10))
+  ((height <= oh * 9 / 10)) || height=$((oh * 9 / 10))
+fi
+
+niri msg action move-window-to-floating --id "$id" >/dev/null
+niri msg action set-window-width --id "$id" "$width" >/dev/null
+niri msg action set-window-height --id "$id" "$height" >/dev/null
+niri msg action center-window --id "$id" >/dev/null

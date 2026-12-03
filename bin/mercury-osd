@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Shows Mercury's on-screen display from scripts and key binds (Overlays/Osd.qml, IPC
+# target `osd`). Port of Omarchy's omarchy-osd, plus the change-and-show actions.
+# Usage:
+#   mercury-osd [-i icon] [-m message] [-p value] [--max N] [-t progress-text] [-d ms]
+#       Shows an OSD. With -p and no -m it is a progress bar (value out of --max, 100 by
+#       default); otherwise a message. icon is a name (volume, brightness, keyboard,
+#       microphone, media, media-play, power, ...) or a glyph. -d 0 keeps it up until
+#       `mercury-osd close`.
+#   mercury-osd volume <up|down|mute|+N|-N|N|max|min>     change, then show (N in %)
+#   mercury-osd brightness <up|down|+N|-N|N|max|min>      change, then show
+#   mercury-osd keyboard <up|down|cycle|off>              keyboard backlight
+#   mercury-osd microphone <mute|up|down|+N|-N|N>
+#   mercury-osd close
+# Examples: mercury-osd -i brightness -p 50    mercury-osd -m "Saved"    mercury-osd volume +1
+set -euo pipefail
+
+usage() {
+  sed -n '4,15p' "$0" | sed 's/^# \{0,1\}//' >&2
+  exit 2
+}
+
+ipc() {
+  qs -c mercury ipc call osd "$@"
+}
+
+case "${1:-}" in
+  volume | brightness | keyboard | microphone)
+    (($# == 2)) || usage
+    [[ -n $2 ]] || usage
+    action=$2
+    # "-5" would read as an option to qs, so it goes over as "5-", which the OSD also takes.
+    if [[ $action =~ ^-([0-9]+%?)$ ]]; then action="${BASH_REMATCH[1]}-"; fi
+    ipc "$1" "$action"
+    exit
+    ;;
+  close)
+    (($# == 1)) || usage
+    ipc close
+    exit
+    ;;
+  "" | -h | --help) usage ;;
+esac
+
+icon="" message="" value="" max="100" text="" duration=""
+while (($#)); do
+  case $1 in
+    -i | --icon) (($# >= 2)) || usage; icon=$2; shift 2 ;;
+    -m | --message) (($# >= 2)) || usage; message=$2; shift 2 ;;
+    -p | --progress) (($# >= 2)) || usage; value=$2; shift 2 ;;
+    --max) (($# >= 2)) || usage; max=$2; shift 2 ;;
+    -t | --text) (($# >= 2)) || usage; text=$2; shift 2 ;;
+    -d | --duration) (($# >= 2)) || usage; duration=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+
+[[ -z $value || $value =~ ^[0-9]+$ ]] || { echo "mercury-osd: -p takes a whole number" >&2; exit 2; }
+[[ $max =~ ^[1-9][0-9]*$ ]] || { echo "mercury-osd: --max takes a positive whole number" >&2; exit 2; }
+[[ -z $duration || $duration =~ ^[0-9]+$ ]] || { echo "mercury-osd: -d takes milliseconds" >&2; exit 2; }
+[[ -n $icon || -n $message || -n $value ]] || usage
+
+# jq builds the JSON, so quotes and newlines in the message stay data.
+payload=$(jq -cn --arg icon "$icon" --arg message "$message" --arg value "$value" \
+  --arg max "$max" --arg text "$text" --arg duration "$duration" \
+  '{icon: $icon, message: $message, max: ($max | tonumber)}
+   + (if $value == "" then {} else {value: ($value | tonumber)} end)
+   + (if $text == "" then {} else {progressText: $text} end)
+   + (if $duration == "" then {} else {duration: ($duration | tonumber)} end)')
+ipc show "$payload"

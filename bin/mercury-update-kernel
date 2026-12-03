@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Switch the kernel package. `list` prints the kernels the repositories carry as label<TAB>value
+# lines for the menu; `set <kernel>` installs the chosen one with pacman (sudo, so run it in a
+# terminal) along with its headers. The boot loader's hook (or mkinitcpio) builds the new
+# initramfs. Reboot to use it. The old kernel stays installed, so it can be booted from the
+# boot menu.
+# Usage: mercury-update-kernel [--dry-run] list | set <kernel>
+# Exit: 0 done, 1 failed or unknown kernel, 2 usage.
+set -euo pipefail
+
+KERNELS=(linux linux-lts linux-zen linux-hardened)
+
+usage() {
+  echo "Usage: mercury-update-kernel [--dry-run] list | set <kernel>" >&2
+  echo "Kernels: ${KERNELS[*]}" >&2
+  exit 2
+}
+
+dry_run=0
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    *) args+=("$arg") ;;
+  esac
+done
+(( ${#args[@]} >= 1 )) || usage
+
+case ${args[0]} in
+  list)
+    (( ${#args[@]} == 1 )) || usage
+    for k in "${KERNELS[@]}"; do
+      if pacman -Q -- "$k" >/dev/null 2>&1; then
+        printf '%s (installed)\t%s\n' "$k" "$k"
+      elif pacman -Si -- "$k" >/dev/null 2>&1; then
+        printf '%s\t%s\n' "$k" "$k"
+      fi
+    done
+    ;;
+  set)
+    (( ${#args[@]} == 2 )) || usage
+    kernel=${args[1]}
+    found=0
+    for k in "${KERNELS[@]}"; do [[ $k == "$kernel" ]] && found=1; done
+    (( found )) || { echo "Unknown kernel: $kernel (choose from: ${KERNELS[*]})" >&2; exit 1; }
+    if ! pacman -Si -- "$kernel" >/dev/null 2>&1; then
+      echo "$kernel is not in the official repositories." >&2
+      exit 1
+    fi
+    if (( dry_run )); then
+      echo "would run: sudo pacman -S --needed $kernel $kernel-headers"
+      echo "then reboot to use it"
+      exit 0
+    fi
+    sudo pacman -S --needed -- "$kernel" "$kernel-headers"
+    echo "Installed $kernel. Reboot to use it: systemctl reboot"
+    ;;
+  *) usage ;;
+esac

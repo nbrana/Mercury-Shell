@@ -1,36 +1,181 @@
 #!/usr/bin/env bash
-# Show the system DNS provider, or print the command that changes it. Wraps omarchy-dns, which
-# writes NetworkManager and systemd-resolved config as root. Changing DNS needs root, so this prints
-# the command for you to run.
-# Usage: mercury-network-dns [status | set <Cloudflare|Google|DHCP|Custom>]
+# Show or set the DNS servers for Wi-Fi and Ethernet, natively with nmcli. A provider is written
+# to every Wi-Fi and Ethernet profile (ipv4/ipv6.dns with ignore-auto-dns), so it follows you
+# between networks, and active devices are reapplied. DHCP clears it again.
+#
+# Usage: mercury-network-dns [--dry-run] [status | set <provider> [server...]]
+#   status (default) prints two lines: the provider (DHCP, Cloudflare, Google, Quad9, AliDNS or
+#     Custom), then the servers in use, space separated (empty for DHCP).
+#   set DHCP | Cloudflare | Google | Quad9 | AliDNS
+#   set Custom <server...>   e.g. set Custom 192.168.1.1 1.1.1.1 (IPv4 and IPv6 both work).
+#     With no servers and a terminal, it asks for them.
+# Changing system-wide profiles goes through NetworkManager's polkit rules, so the session's agent
+# (the shell's Polkit overlay, or a text prompt in a terminal) may ask for a password. Nothing
+# here calls sudo.
 set -euo pipefail
 
 usage() {
-  echo "Usage: mercury-network-dns [status | set <Cloudflare|Google|DHCP|Custom>]" >&2
+  echo "Usage: mercury-network-dns [--dry-run] [status | set <DHCP|Cloudflare|Google|Quad9|AliDNS|Custom> [server...]]" >&2
   exit 2
 }
 
-if ! command -v omarchy-dns >/dev/null 2>&1; then
-  echo "omarchy-dns is missing (it comes with Omarchy's omarchy package)." >&2
-  exit 1
-fi
+dry_run=false
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=true ;;
+    -h | --help) usage ;;
+    *) args+=("$arg") ;;
+  esac
+done
+set -- "${args[@]+"${args[@]}"}"
+
+command -v nmcli >/dev/null 2>&1 || { echo "nmcli is missing: install networkmanager" >&2; exit 1; }
+
+provider_servers() {
+  case "$1" in
+    Cloudflare) echo "1.1.1.1 1.0.0.1 2606:4700:4700::1111 2606:4700:4700::1001" ;;
+    Google) echo "8.8.8.8 8.8.4.4 2001:4860:4860::8888 2001:4860:4860::8844" ;;
+    Quad9) echo "9.9.9.9 149.112.112.112 2620:fe::fe 2620:fe::9" ;;
+    AliDNS) echo "223.5.5.5 223.6.6.6 2400:3200::1 2400:3200:baba::1" ;;
+    *) return 1 ;;
+  esac
+}
+
+normalize_provider() {
+  case "${1,,}" in
+    dhcp | auto | automatic) echo DHCP ;;
+    cloudflare) echo Cloudflare ;;
+    google) echo Google ;;
+    quad9) echo Quad9 ;;
+    alidns) echo AliDNS ;;
+    custom) echo Custom ;;
+    *) return 1 ;;
+  esac
+}
+
+# Profiles DNS applies to: Wi-Fi and Ethernet only (not VPNs, bridges or loopback).
+profiles() {
+  LC_ALL=C nmcli -t -f UUID,TYPE connection show 2>/dev/null |
+    awk -F: '$2 == "802-11-wireless" || $2 == "802-3-ethernet" { print $1 }'
+}
+
+active_profile() {
+  LC_ALL=C nmcli -t -f UUID,TYPE connection show --active 2>/dev/null |
+    awk -F: '$2 == "802-11-wireless" || $2 == "802-3-ethernet" { print $1; exit }'
+}
+
+status() {
+  local uuid v4 v6 servers provider name candidate
+  uuid=$(active_profile)
+  if [[ -z $uuid ]]; then uuid=$(profiles | head -n 1); fi
+  if [[ -z $uuid ]]; then
+    printf 'DHCP\n\n'
+    return
+  fi
+  v4=$(LC_ALL=C nmcli -e no -g ipv4.dns connection show "$uuid" 2>/dev/null | tr ',' ' ' || true)
+  v6=$(LC_ALL=C nmcli -e no -g ipv6.dns connection show "$uuid" 2>/dev/null | tr ',' ' ' || true)
+  servers=$(echo "$v4 $v6" | xargs)
+  # No servers of its own: the profile takes whatever DHCP hands out.
+  if [[ -z $servers ]]; then
+    printf 'DHCP\n\n'
+    return
+  fi
+  provider=Custom
+  for name in Cloudflare Google Quad9 AliDNS; do
+    candidate=$(provider_servers "$name")
+    if [[ " $candidate " == *" ${servers%% *} "* ]]; then provider=$name; break; fi
+  done
+  printf '%s\n%s\n' "$provider" "$servers"
+}
+
+valid_server() {
+  local s=$1
+  [[ $s =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && return 0
+  [[ $s =~ ^[0-9A-Fa-f:]+$ && $s == *:* ]] && return 0
+  return 1
+}
+
+apply() {
+  local provider=$1; shift
+  local servers=("$@") v4="" v6="" s uuid ignore device type state
+  for s in "${servers[@]+"${servers[@]}"}"; do
+    if [[ $s == *:* ]]; then v6+="${v6:+ }$s"; else v4+="${v4:+ }$s"; fi
+  done
+  ignore=yes
+  [[ $provider == DHCP ]] && ignore=no
+
+  local uuids
+  mapfile -t uuids < <(profiles)
+  if (( ${#uuids[@]} == 0 )); then
+    echo "No Wi-Fi or Ethernet profiles to change." >&2
+    exit 1
+  fi
+
+  for uuid in "${uuids[@]}"; do
+    if [[ $dry_run == true ]]; then
+      echo "would run: nmcli connection modify $uuid ipv4.ignore-auto-dns $ignore ipv4.dns '$v4' ipv6.ignore-auto-dns $ignore ipv6.dns '$v6'"
+      continue
+    fi
+    nmcli connection modify "$uuid" \
+      ipv4.ignore-auto-dns "$ignore" ipv4.dns "$v4" \
+      ipv6.ignore-auto-dns "$ignore" ipv6.dns "$v6" >/dev/null
+  done
+
+  # Push the change to the devices that are up now.
+  while IFS=: read -r device type state; do
+    [[ -n $device && $state == connected* ]] || continue
+    case "$type" in
+      wifi | ethernet)
+        if [[ $dry_run == true ]]; then
+          echo "would run: nmcli device reapply $device"
+        else
+          nmcli device reapply "$device" >/dev/null 2>&1 || true
+        fi
+        ;;
+    esac
+  done < <(LC_ALL=C nmcli -t -f DEVICE,TYPE,STATE device status 2>/dev/null)
+
+  [[ $dry_run == true ]] || echo "DNS is now $provider${servers[*]:+ (${servers[*]})}."
+}
 
 case "${1:-status}" in
   status)
     (( $# <= 1 )) || usage
-    omarchy-dns
+    status
     ;;
   set)
-    (( $# == 2 )) || usage
-    case "$2" in
-      Cloudflare | Google | DHCP | Custom) ;;
-      *) echo "Unknown provider: $2 (use Cloudflare, Google, DHCP or Custom)" >&2; exit 2 ;;
+    (( $# >= 2 )) || usage
+    provider=$(normalize_provider "$2") || { echo "Unknown provider: $2" >&2; usage; }
+    shift 2
+    case "$provider" in
+      DHCP)
+        (( $# == 0 )) || usage
+        apply DHCP
+        ;;
+      Custom)
+        servers=()
+        if (( $# == 0 )) && [[ -t 0 ]]; then
+          read -r -p "DNS servers (space separated, e.g. 192.168.1.1 1.1.1.1): " line || line=""
+          read -r -a servers <<<"${line//,/ }"
+        else
+          for s in "$@"; do
+            read -r -a parts <<<"${s//,/ }"
+            servers+=("${parts[@]+"${parts[@]}"}")
+          done
+        fi
+        (( ${#servers[@]} > 0 )) || { echo "No DNS servers given." >&2; exit 2; }
+        for s in "${servers[@]}"; do
+          valid_server "$s" || { echo "Not an IP address: $s" >&2; exit 2; }
+        done
+        apply Custom "${servers[@]}"
+        ;;
+      *)
+        (( $# == 0 )) || usage
+        read -r -a servers <<<"$(provider_servers "$provider")"
+        apply "$provider" "${servers[@]}"
+        ;;
     esac
-    echo "To set DNS to $2, run this yourself (it needs root):"
-    echo "  sudo omarchy-dns $2"
-    if [[ $2 == Custom ]]; then
-      echo "Custom asks for the servers on the next line, e.g. '192.168.1.1 1.1.1.1'."
-    fi
     ;;
   *) usage ;;
 esac

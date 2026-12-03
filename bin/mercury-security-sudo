@@ -2,14 +2,16 @@
 # Passwordless sudo through a sudoers drop-in, for a set time or until removed. Port of Omarchy's
 # passwordless sudo, reduced to one drop-in per user. Turning it on or off needs root, so this prints
 # the commands for you to run. Anything running as you gets root without a prompt while it is on.
-# Usage: mercury-security-sudo [status | on [minutes] | off]
+# Usage: mercury-security-sudo [status | active | on [minutes] | off]
+#   active      exit 0 when the drop-in exists and any expiry has not passed, 1 otherwise (read-only;
+#               the drop-in is root-only, so this checks its presence and the expiry marker)
 #   on          no time limit (remove it with "off")
 #   on 60       expires after 60 minutes (1 to 1440), using sudoers NOTAFTER
 set -euo pipefail
 USER=${USER:-$(id -un)}
 
 usage() {
-  echo "Usage: mercury-security-sudo [status | on [minutes] | off]" >&2
+  echo "Usage: mercury-security-sudo [status | active | on [minutes] | off]" >&2
   exit 2
 }
 
@@ -23,6 +25,22 @@ check_user() {
 
 dropin() {
   printf '/etc/sudoers.d/90-mercury-nopasswd-%s' "$USER"
+}
+
+# Expiry marker written by "on" (user state, so "active" needs no root). Holds the epoch
+# second the mode ends, or 0 for no limit.
+marker() {
+  printf '%s/mercury/toggles/passwordless-sudo' "${XDG_STATE_HOME:-$HOME/.local/state}"
+}
+
+active() {
+  [[ -e $(dropin) ]] || return 1
+  local m expiry=0
+  m=$(marker)
+  if [[ -r $m ]]; then expiry=$(<"$m"); fi
+  [[ $expiry =~ ^[0-9]+$ ]] || expiry=0
+  if (( expiry > 0 && $(date +%s) >= expiry )); then return 1; fi
+  return 0
 }
 
 status() {
@@ -49,6 +67,11 @@ on() {
   echo "  printf '%s\\n' '$line' | sudo tee $(dropin) >/dev/null"
   echo "  sudo chmod 0440 $(dropin)"
   echo "  sudo visudo -cf $(dropin)"
+  local m expiry=0
+  m=$(marker)
+  if [[ -n $minutes ]]; then expiry=$(( $(date +%s) + minutes * 60 )); fi
+  mkdir -p "$(dirname "$m")"
+  printf '%s\n' "$expiry" >"$m.tmp" && mv -f "$m.tmp" "$m"
   if [[ -n $notafter ]]; then
     echo "It stops working on its own at $notafter (UTC). Remove the file afterwards with: mercury-security-sudo off"
   else
@@ -58,13 +81,15 @@ on() {
 
 off() {
   check_user
+  rm -f "$(marker)"
   echo "To turn passwordless sudo off, run this yourself (it needs root):"
   echo "  sudo rm -f $(dropin)"
 }
 
 case "${1:-status}" in
-  status) status ;;
+  status) (( $# <= 1 )) || usage; status ;;
+  active) (( $# <= 1 )) || usage; active ;;
   on) (( $# <= 2 )) || usage; on "${2:-}" ;;
-  off) off ;;
+  off) (( $# <= 1 )) || usage; off ;;
   *) usage ;;
 esac

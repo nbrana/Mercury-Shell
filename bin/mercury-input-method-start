@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# mercury-input-method-start: start the input method framework chosen with
+# mercury-setup-input-method (fcitx5 or ibus), at login (niri runs this from
+# niri/mercury.kdl). niri does not run XDG autostart entries, so without this the framework
+# is installed and configured but never running. Does nothing when none was chosen or it is
+# already running.
+# Usage: mercury-input-method-start
+set -euo pipefail
+
+(($# == 0)) || { echo "Usage: mercury-input-method-start" >&2; exit 2; }
+
+conf=${XDG_CONFIG_HOME:-$HOME/.config}/environment.d/mercury-input-method.conf
+[[ -r $conf ]] || exit 0
+module=$(sed -n 's/^GTK_IM_MODULE=//p' "$conf" | tail -n 1)
+
+case $module in
+  fcitx)
+    command -v fcitx5 >/dev/null 2>&1 || exit 0
+    pgrep -x -u "$UID" fcitx5 >/dev/null 2>&1 && exit 0
+    exec fcitx5 -d
+    ;;
+  ibus)
+    command -v ibus-daemon >/dev/null 2>&1 || exit 0
+    pgrep -x -u "$UID" ibus-daemon >/dev/null 2>&1 && exit 0
+    exec ibus-daemon -drx
+    ;;
+esac

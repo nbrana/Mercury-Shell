@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# mercury-measure: read-only performance snapshot of the running Mercury shell, for
+# comparing before and after a change (docs/PARITY.md keeps the numbers).
+# Prints the shell's memory (RSS, PSS when readable), threads, open files, resident child
+# processes, and over SECONDS (default 60) the CPU the shell used, the CPU its finished
+# subprocesses used (cutime + cstime), and how many processes the whole system started
+# (an upper bound for the shell's own spawns: run it on an idle desktop).
+# Usage: tools/mercury-measure [SECONDS] [--json]
+set -euo pipefail
+
+usage() {
+  echo "Usage: tools/mercury-measure [SECONDS] [--json]" >&2
+  exit 2
+}
+
+seconds=60
+json=0
+for arg in "$@"; do
+  case "$arg" in
+    --json) json=1 ;;
+    *[!0-9]* | "") usage ;;
+    *) seconds=$arg ;;
+  esac
+done
+
+pid=$(pgrep -xo qs || pgrep -xo quickshell || true)
+for candidate in $(pgrep -x qs; pgrep -x quickshell); do
+  if tr '\0' ' ' < "/proc/$candidate/cmdline" | grep -q -- '-c mercury'; then pid=$candidate; break; fi
+done
+[[ -n $pid ]] || { echo "mercury-measure: no running qs" >&2; exit 1; }
+
+tick=$(getconf CLK_TCK)
+# utime stime cutime cstime are fields 14-17 of /proc/PID/stat (after the comm field).
+cpu() { awk '{ sub(/^.*\) /, ""); print $12, $13, $14, $15 }' "/proc/$pid/stat"; }
+forks() { awk '/^processes/ { print $2 }' /proc/stat; }
+
+read -r u0 s0 cu0 cs0 < <(cpu)
+f0=$(forks)
+sleep "$seconds"
+read -r u1 s1 cu1 cs1 < <(cpu)
+f1=$(forks)
+
+rss=$(awk '/^VmRSS/ { print $2 }' "/proc/$pid/status")
+threads=$(awk '/^Threads/ { print $2 }' "/proc/$pid/status")
+pss=$(awk '/^Pss:/ { print $2 }' "/proc/$pid/smaps_rollup" 2>/dev/null || echo "")
+fds=$(find "/proc/$pid/fd" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l)
+mapfile -t children < <(ps -o pid=,rss=,args= --ppid "$pid" | sed 's/^ *//')
+child_rss=0
+for line in "${children[@]}"; do
+  set -- $line
+  child_rss=$((child_rss + $2))
+done
+outputs=$(niri msg -j outputs 2>/dev/null | jq 'length' 2>/dev/null || echo "?")
+
+shell_cpu=$(awk -v a=$((u1 + s1 - u0 - s0)) -v t="$tick" -v s="$seconds" 'BEGIN { printf "%.2f", a / t / s * 100 }')
+child_cpu=$(awk -v a=$((cu1 + cs1 - cu0 - cs0)) -v t="$tick" -v s="$seconds" 'BEGIN { printf "%.2f", a / t / s * 100 }')
+spawned=$((f1 - f0))
+
+if ((json)); then
+  jq -n --argjson pid "$pid" --argjson rss "$rss" --arg pss "$pss" --argjson threads "$threads" \
+    --argjson fds "$fds" --argjson children "${#children[@]}" --argjson childRss "$child_rss" \
+    --arg outputs "$outputs" --argjson seconds "$seconds" --arg shellCpu "$shell_cpu" \
+    --arg childCpu "$child_cpu" --argjson spawned "$spawned" \
+    '{pid: $pid, outputs: $outputs, rssKb: $rss, pssKb: $pss, threads: $threads, fds: $fds,
+      children: $children, childRssKb: $childRss, seconds: $seconds, shellCpuPct: ($shellCpu|tonumber),
+      finishedChildCpuPct: ($childCpu|tonumber), systemSpawns: $spawned}'
+  exit 0
+fi
+
+echo "qs pid $pid, outputs $outputs"
+echo "memory     RSS ${rss} kB${pss:+, PSS ${pss} kB}, threads $threads, open files $fds"
+echo "children   ${#children[@]} resident, ${child_rss} kB RSS together"
+for line in "${children[@]}"; do echo "           $line" | cut -c1-110; done
+echo "over ${seconds}s  shell CPU ${shell_cpu}%, finished subprocesses CPU ${child_cpu}%, processes started system-wide $spawned"

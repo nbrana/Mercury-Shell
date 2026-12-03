@@ -1,27 +1,155 @@
 #!/usr/bin/env bash
-# Show or pin the Wi-Fi band of the active connection. Wraps omarchy-network-band (NetworkManager,
-# no root needed; it has no Hyprland or shell calls).
-# Usage: mercury-network-band [status | auto | 2.4 | 5 | 6]
+# Show or pin the Wi-Fi band of the active connection, natively with nmcli (802-11-wireless.band
+# on the connection profile). Pinning a band rather than a BSSID keeps roaming between access
+# points working. If the radio cannot come back up on the new band, the old setting is restored.
+#
+# Usage: mercury-network-band [--dry-run] [status | auto | 2.4 | 5 | 6]
+#   status (default) prints key<TAB>value lines for the shell:
+#     band       the band in use now (2.4 | 5 | 6, empty when unknown)
+#     available  the bands this SSID answers on, low to high, space separated
+#     selected   the pinned band, or auto
+#   auto | 2.4 | 5 | 6 pins (or unpins) the band and reconnects.
+# Changing a profile goes through NetworkManager's polkit rules: the session's agent (the
+# shell's Polkit overlay) asks for a password when the profile is system-wide.
 set -euo pipefail
 
 usage() {
-  echo "Usage: mercury-network-band [status | auto | 2.4 | 5 | 6]" >&2
+  echo "Usage: mercury-network-band [--dry-run] [status | auto | 2.4 | 5 | 6]" >&2
   exit 2
 }
 
-if ! command -v omarchy-network-band >/dev/null 2>&1; then
-  echo "omarchy-network-band is missing (it comes with Omarchy's omarchy package)." >&2
-  exit 1
-fi
+dry_run=false
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=true ;;
+    -h | --help) echo "Usage: mercury-network-band [--dry-run] [status | auto | 2.4 | 5 | 6]"; exit 0 ;;
+    *) args+=("$arg") ;;
+  esac
+done
+(( ${#args[@]} <= 1 )) || usage
+action=${args[0]:-status}
 
-case "${1:-status}" in
-  status)
-    (( $# <= 1 )) || usage
-    omarchy-network-band
-    ;;
-  auto | 2.4 | 5 | 6)
-    (( $# == 1 )) || usage
-    omarchy-network-band "$1"
-    ;;
+command -v nmcli >/dev/null 2>&1 || { echo "nmcli is missing: install networkmanager" >&2; exit 1; }
+
+# nmcli translates state words, and -g escapes ':' unless -e no.
+nm_get() { LC_ALL=C nmcli -e no -g "$@" 2>/dev/null || true; }
+
+nm_band_for() {
+  case "$1" in
+    2.4) echo "bg" ;;
+    5) echo "a" ;;
+    # NetworkManager 1.44+ knows a separate 6 GHz band value.
+    6) echo "6GHz" ;;
+    auto) echo "" ;;
+    *) return 1 ;;
+  esac
+}
+
+band_from_nm() {
+  case "$1" in
+    bg) echo "2.4" ;;
+    a) echo "5" ;;
+    6GHz) echo "6" ;;
+    *) echo "auto" ;;
+  esac
+}
+
+# "2412 MHz", "5745" or "5745.0" -> 2.4 | 5 | 6.
+band_for_freq() {
+  local mhz=${1%%[!0-9]*}
+  [[ -n $mhz ]] || return 1
+  if ((mhz >= 2400 && mhz < 2500)); then echo "2.4"
+  elif ((mhz >= 4900 && mhz < 5925)); then echo "5"
+  elif ((mhz >= 5925 && mhz < 7125)); then echo "6"
+  else return 1
+  fi
+}
+
+wifi_device() {
+  nm_get DEVICE,TYPE,STATE device status | awk -F: '$2 == "wifi" && $3 == "connected" { print $1; exit }'
+}
+
+wifi_profile() { nm_get GENERAL.CONNECTION device show "$1" | head -n 1; }
+
+# Sets $ssid and $freq for the in-use access point from NetworkManager's scan cache.
+# The SSID is the last field so one containing ':' is put back together.
+read_link() {
+  local line
+  line=$(nm_get IN-USE,FREQ,SSID device wifi list ifname "$1" --rescan no | awk -F: '$1 == "*" { print; exit }')
+  freq=$(awk -F: '{ print $2 }' <<<"$line")
+  ssid=$(awk -F: '{ s = $3; for (i = 4; i <= NF; i++) s = s ":" $i; print s }' <<<"$line")
+  if [[ -z $ssid ]]; then
+    ssid=$(nm_get 802-11-wireless.ssid connection show "$(wifi_profile "$1")")
+  fi
+}
+
+# Every band the SSID is seen on, always including the one in use.
+available_bands() {
+  local device=$1 want=$2 current=$3
+  {
+    [[ -n $current ]] && echo "$current"
+    nm_get FREQ,SSID device wifi list ifname "$device" --rescan no |
+      want="$want" awk -F: '
+        BEGIN { want = ENVIRON["want"] }
+        { name = $2; for (i = 3; i <= NF; i++) name = name ":" $i; if (name == want) print $1 }' |
+      while read -r f; do band_for_freq "$f" || true; done
+  } | sort -u -g | tr '\n' ' ' | sed 's/ $//'
+}
+
+print_status() {
+  local device profile band
+  device=$(wifi_device)
+  [[ -n $device ]] || return 0
+  read_link "$device"
+  [[ -n $ssid ]] || return 0
+  band=$(band_for_freq "$freq" || true)
+  profile=$(wifi_profile "$device")
+  printf 'band\t%s\n' "$band"
+  printf 'available\t%s\n' "$(available_bands "$device" "$ssid" "$band")"
+  if [[ -n $profile ]]; then
+    printf 'selected\t%s\n' "$(band_from_nm "$(nm_get 802-11-wireless.band connection show "$profile")")"
+  fi
+}
+
+set_band() {
+  local target=$1 device profile previous desired
+  device=$(wifi_device)
+  [[ -n $device ]] || { echo "No connected Wi-Fi device." >&2; exit 1; }
+  profile=$(wifi_profile "$device")
+  [[ -n $profile ]] || { echo "No active Wi-Fi connection profile." >&2; exit 1; }
+
+  desired=$(nm_band_for "$target")
+  if [[ $target != auto ]]; then
+    read_link "$device"
+    if [[ " $(available_bands "$device" "$ssid" "$(band_for_freq "$freq" || true)") " != *" $target "* ]]; then
+      echo "${target} GHz is not available on this network." >&2
+      exit 1
+    fi
+  fi
+
+  previous=$(nm_get 802-11-wireless.band connection show "$profile")
+  [[ $previous == "$desired" ]] && exit 0
+
+  if [[ $dry_run == true ]]; then
+    echo "would run: nmcli connection modify '$profile' 802-11-wireless.band '$desired'"
+    echo "would run: nmcli connection up '$profile'"
+    exit 0
+  fi
+
+  nmcli connection modify "$profile" 802-11-wireless.band "$desired" >/dev/null
+
+  # A band change takes effect on reassociation. If it fails, put the old value back.
+  if ! nmcli connection up "$profile" >/dev/null 2>&1; then
+    nmcli connection modify "$profile" 802-11-wireless.band "$previous" >/dev/null || true
+    nmcli connection up "$profile" >/dev/null 2>&1 || true
+    echo "Could not connect on ${target} GHz; the previous band is back." >&2
+    exit 1
+  fi
+}
+
+case "$action" in
+  status) print_status ;;
+  auto | 2.4 | 5 | 6) set_band "$action" ;;
   *) usage ;;
 esac

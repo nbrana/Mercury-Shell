@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Copies the current theme's obsidian.css (written by mercury-theme-set) into every Obsidian
+# vault as a theme called Mercury, and selects it in vaults that have no theme chosen yet.
+# Port of omarchy-theme-set-obsidian. A vault already using another theme keeps it: pick
+# Mercury under Settings > Appearance to follow the shell's theme. Obsidian reloads the
+# stylesheet when the file changes.
+# Usage: mercury-theme-set-obsidian
+set -euo pipefail
+
+state="$HOME/.config/mercury/theme"
+config="${XDG_CONFIG_HOME:-$HOME/.config}/obsidian/obsidian.json"
+
+[[ -f $state/obsidian.css ]] || exit 0
+[[ -f $config ]] || exit 0
+command -v jq >/dev/null 2>&1 || exit 0
+
+jq -r '.vaults // {} | values[].path' "$config" 2>/dev/null | while IFS= read -r vault; do
+  [[ -d $vault/.obsidian ]] || continue
+
+  dir="$vault/.obsidian/themes/Mercury"
+  mkdir -p "$dir"
+  [[ -f $dir/manifest.json ]] || cat >"$dir/manifest.json" <<'EOF'
+{
+  "name": "Mercury",
+  "version": "1.0.0",
+  "minAppVersion": "0.16.0",
+  "description": "Follows Mercury Shell's current theme",
+  "author": "Mercury Shell"
+}
+EOF
+  cp -- "$state/obsidian.css" "$dir/theme.css"
+
+  appearance="$vault/.obsidian/appearance.json"
+  current=""
+  [[ -f $appearance ]] && current=$(jq -r '.cssTheme // ""' "$appearance" 2>/dev/null || true)
+  if [[ -z $current ]]; then
+    tmp=$(mktemp -- "$appearance.XXXXXX")
+    if [[ -f $appearance ]]; then
+      jq '.cssTheme = "Mercury"' "$appearance" >"$tmp" 2>/dev/null || echo '{"cssTheme":"Mercury"}' >"$tmp"
+    else
+      echo '{"cssTheme":"Mercury"}' >"$tmp"
+    fi
+    mv -f -- "$tmp" "$appearance"
+  fi
+done

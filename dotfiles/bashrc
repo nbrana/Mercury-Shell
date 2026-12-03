@@ -85,6 +85,11 @@ open() (
   xdg-open "$@" >/dev/null 2>&1 &
 )
 
+# Gum's colours from the current theme (mercury-theme-set writes the file when gum is installed).
+if [[ -r ${XDG_CONFIG_HOME:-$HOME/.config}/mercury/theme/gum.sh ]]; then
+  source "${XDG_CONFIG_HOME:-$HOME/.config}/mercury/theme/gum.sh"
+fi
+
 # Mercury functions (archives, SSH helpers, worktrees, tmux layouts).
 if [[ -r ${XDG_CONFIG_HOME:-$HOME/.config}/mercury/bash/functions.sh ]]; then
   source "${XDG_CONFIG_HOME:-$HOME/.config}/mercury/bash/functions.sh"

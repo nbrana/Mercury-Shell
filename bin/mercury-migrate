@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# mercury-migrate: bring files Mercury does not own up to date after the repo changes, as
+# Omarchy's migrations do. Each migrations/<epoch>-<name>.sh runs once per account, in name
+# order, as the user (never root; a migration that needs root prints the command instead);
+# a marker in ~/.local/state/mercury/migrations/ records it. A migration exiting 75 is put off
+# to the next run; any other failure stops the run, and the failed one runs again next time.
+# mercury-install runs this (a fresh account marks them all done instead: it already has the
+# result); so does mercury-update-run.
+#   (none)       run the pending migrations
+#   --pending    list them; exit 1 when there are none
+#   --mark-all   mark every migration done without running it
+#   --dry-run    list what would run
+# Usage: mercury-migrate [--pending | --mark-all | --dry-run]
+set -euo pipefail
+
+REPO=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd)
+DIR=$REPO/migrations
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/mercury/migrations
+
+mode=run
+case "${1:-}" in
+  "") ;;
+  --pending) mode=pending ;;
+  --mark-all) mode=mark ;;
+  --dry-run) mode=dry ;;
+  *) echo "Usage: mercury-migrate [--pending | --mark-all | --dry-run]" >&2; exit 2 ;;
+esac
+(($# <= 1)) || { echo "Usage: mercury-migrate [--pending | --mark-all | --dry-run]" >&2; exit 2; }
+((EUID != 0)) || { echo "mercury-migrate runs as your own user, not root." >&2; exit 1; }
+
+shopt -s nullglob
+pending=()
+for file in "$DIR"/*.sh; do
+  [[ -f $STATE/${file##*/} ]] || pending+=("$file")
+done
+
+case $mode in
+  pending)
+    ((${#pending[@]})) || exit 1
+    for file in "${pending[@]}"; do echo "${file##*/}"; done
+    exit 0
+    ;;
+  dry)
+    ((${#pending[@]})) || { echo "No pending migrations."; exit 0; }
+    for file in "${pending[@]}"; do echo "would run ${file##*/}"; done
+    exit 0
+    ;;
+  mark)
+    mkdir -p -- "$STATE"
+    for file in "$DIR"/*.sh; do : >"$STATE/${file##*/}"; done
+    exit 0
+    ;;
+esac
+
+((${#pending[@]})) || exit 0
+mkdir -p -- "$STATE"
+for file in "${pending[@]}"; do
+  name=${file##*/}
+  echo "Migration ${name%.sh}"
+  status=0
+  MERCURY_REPO=$REPO PATH="$REPO/bin:$PATH" bash -euo pipefail "$file" || status=$?
+  if ((status == 75)); then
+    echo "  put off until the next run"
+    exit 0
+  elif ((status != 0)); then
+    echo "  failed (exit $status): it runs again next time" >&2
+    exit "$status"
+  fi
+  : >"$STATE/$name"
+done

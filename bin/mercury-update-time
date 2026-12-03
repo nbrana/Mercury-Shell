@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Turn on network time sync and restart the time client, then show the clock status. Needs sudo,
+# so the menu runs it in a terminal.
+# Usage: mercury-update-time [--dry-run]
+# Exit: 0 done, 1 failed, 2 usage.
+set -euo pipefail
+
+dry_run=0
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry_run=1 ;;
+  *) echo "Usage: mercury-update-time [--dry-run]" >&2; exit 2 ;;
+esac
+
+if (( dry_run )); then
+  echo "would run: sudo timedatectl set-ntp true"
+  echo "would run: sudo systemctl restart systemd-timesyncd"
+  exit 0
+fi
+
+sudo timedatectl set-ntp true
+sudo systemctl restart systemd-timesyncd
+timedatectl status

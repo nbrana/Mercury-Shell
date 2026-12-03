@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# One knob for text size across the desktop, for the display panel. Port of
+# omarchy-display-text-size. It sets, in step, all anchored to the shell's 13px default:
+#   - the shell's text size: display.textSize in ~/.config/mercury/shell.json (mercury-config);
+#     the shell reads it as Theme.fontSize
+#   - GTK's text-scaling-factor (13px -> 1.0, rounded so the interface font lands on a whole
+#     point size)
+#   - the terminal font size (13px -> 9pt), in the terminal configs Mercury renders under
+#     ~/.config/mercury/theme/ (foot.ini, ghostty.conf, kitty.conf, alacritty.toml) and in
+#     ~/.config/foot/foot.ini's own size. Kitty and Ghostty reload at once; foot and Alacritty
+#     take it in new windows.
+# The theme files are re-rendered by mercury-theme-set, which then runs `--apply` to put
+# the size back.
+#
+# Usage: mercury-display-text-size                 print the current size, GTK factor, terminal pt
+#        mercury-display-text-size [--dry-run] <px>     set the size (10..20)
+#        mercury-display-text-size [--dry-run] reset    back to 13px / 1.0 / 9pt
+#        mercury-display-text-size [--dry-run] --apply  re-apply the saved size to the terminal
+#                                                       files (no-op when none is saved)
+set -euo pipefail
+
+MIN=10
+MAX=20
+SHELL_DEFAULT_PX=13
+TERM_DEFAULT_PT=9
+GSCHEMA="org.gnome.desktop.interface"
+GKEY="text-scaling-factor"
+
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+BIN_DIR=$(dirname -- "$SELF")
+CONFIG_TOOL="$BIN_DIR/mercury-config"
+THEME_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/mercury/theme"
+FOOT_USER="${XDG_CONFIG_HOME:-$HOME/.config}/foot/foot.ini"
+
+usage() {
+  echo "Usage: mercury-display-text-size [--dry-run] [<px> ($MIN-$MAX) | reset | --apply]" >&2
+  exit 2
+}
+
+dry_run=false
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=true
+  shift
+fi
+(( $# <= 1 )) || usage
+
+has() { command -v "$1" >/dev/null 2>&1; }
+
+saved_px() {
+  local v
+  v=$("$CONFIG_TOOL" get -r display.textSize 2>/dev/null || true)
+  [[ $v =~ ^[0-9]+$ ]] && echo "$v"
+}
+
+term_pt_for() {
+  awk -v s="$1" -v p="$TERM_DEFAULT_PT" -v b="$SHELL_DEFAULT_PX" 'BEGIN { printf "%d", int(s * p / b + 0.5) }'
+}
+
+# rewrite <file> <awk program> [awk -v args...]: edits in place (keeps the inode, so watchers
+# and the file mode stay), or prints what would change under --dry-run.
+rewrite() {
+  local file=$1 prog=$2
+  shift 2
+  [[ -f $file ]] || return 0
+  local tmp
+  tmp=$(mktemp)
+  if awk "$@" "$prog" "$file" >"$tmp"; then
+    if [[ $dry_run == true ]]; then
+      diff -u --label "$file" --label "$file (new)" "$file" "$tmp" || true
+    elif ! cmp -s "$file" "$tmp"; then
+      cat "$tmp" >"$file"
+    fi
+  fi
+  rm -f "$tmp"
+}
+
+set_terminal_size() {
+  local pt=$1
+
+  # foot: "font=Family" or "font=Family:size=N" under [main].
+  local foot_prog='
+    /^[[:space:]]*\[/ { sect = $0; gsub(/[][[:space:]]/, "", sect); print; next }
+    (sect == "" || sect == "main") && /^font=/ {
+      line = $0
+      sub(/:size=[0-9.]+/, "", line)
+      print line ":size=" pt
+      next
+    }
+    { print }'
+  rewrite "$THEME_DIR/foot.ini" "$foot_prog" -v pt="$pt"
+  rewrite "$FOOT_USER" "$foot_prog" -v pt="$pt"
+
+  # ghostty and kitty: one top-level key, replaced or appended.
+  rewrite "$THEME_DIR/ghostty.conf" '
+    /^[[:space:]]*font-size[[:space:]]*=/ { if (!done) print "font-size = " pt; done = 1; next }
+    { print }
+    END { if (!done) print "font-size = " pt }' -v pt="$pt"
+  rewrite "$THEME_DIR/kitty.conf" '
+    /^[[:space:]]*font_size[[:space:]]/ { if (!done) print "font_size " pt ".0"; done = 1; next }
+    { print }
+    END { if (!done) print "font_size " pt ".0" }' -v pt="$pt"
+
+  # alacritty: size under [font] (TOML allows [font] after [font.normal]).
+  rewrite "$THEME_DIR/alacritty.toml" '
+    function emit() { print "size = " pt; done = 1 }
+    /^[[:space:]]*\[/ {
+      if (in_font && !done) emit()
+      in_font = ($0 ~ /^[[:space:]]*\[font\][[:space:]]*$/)
+      print
+      next
+    }
+    in_font && /^[[:space:]]*size[[:space:]]*=/ { if (!done) emit(); next }
+    { print }
+    END {
+      if (in_font && !done) emit()
+      if (!done) { print ""; print "[font]"; emit() }
+    }' -v pt="$pt"
+
+  if [[ $dry_run == false ]]; then
+    pkill -USR1 -x kitty >/dev/null 2>&1 || true
+    pkill -USR2 -x ghostty >/dev/null 2>&1 || true
+  fi
+}
+
+gtk_font_pt() {
+  local name pt
+  name=$(gsettings get "$GSCHEMA" font-name 2>/dev/null || true)
+  pt=${name%\'}
+  pt=${pt##* }
+  if [[ $pt =~ ^[0-9]+(\.[0-9]+)?$ ]]; then echo "$pt"; else echo 11; fi
+}
+
+set_gtk() {
+  has gsettings || return 0
+  local factor
+  factor=$(awk -v s="$1" -v b="$SHELL_DEFAULT_PX" -v f="$(gtk_font_pt)" \
+    'BEGIN { printf "%.4f", int(f * s / b + 0.5) / f }')
+  if [[ $dry_run == true ]]; then
+    echo "would run: gsettings set $GSCHEMA $GKEY $factor"
+  else
+    gsettings set "$GSCHEMA" "$GKEY" "$factor" 2>/dev/null || true
+  fi
+}
+
+case "${1:-}" in
+  "")
+    cur=$(saved_px || true)
+    factor=$(gsettings get "$GSCHEMA" "$GKEY" 2>/dev/null || echo n/a)
+    printf 'text size: %s px\ngtk text-scaling-factor: %s\nterminal font: %s pt\n' \
+      "${cur:-$SHELL_DEFAULT_PX (default)}" "$factor" "$(term_pt_for "${cur:-$SHELL_DEFAULT_PX}")"
+    ;;
+  -h | --help) usage ;;
+  --apply)
+    cur=$(saved_px || true)
+    [[ -n $cur ]] || exit 0
+    set_terminal_size "$(term_pt_for "$cur")"
+    ;;
+  reset | default)
+    if [[ $dry_run == true ]]; then
+      echo "would run: mercury-config unset display.textSize"
+      echo "would run: gsettings reset $GSCHEMA $GKEY"
+    else
+      "$CONFIG_TOOL" unset display.textSize >/dev/null 2>&1 || true
+      has gsettings && gsettings reset "$GSCHEMA" "$GKEY" 2>/dev/null || true
+    fi
+    set_terminal_size "$TERM_DEFAULT_PT"
+    ;;
+  *)
+    size=$1
+    if [[ ! $size =~ ^[0-9]+$ ]] || (( size < MIN || size > MAX )); then
+      echo "mercury-display-text-size: size must be a whole number from $MIN to $MAX (px)" >&2
+      usage
+    fi
+    if [[ $dry_run == true ]]; then
+      "$CONFIG_TOOL" set --dry-run display.textSize "$size"
+    else
+      "$CONFIG_TOOL" set display.textSize "$size" >/dev/null
+    fi
+    set_gtk "$size"
+    set_terminal_size "$(term_pt_for "$size")"
+    ;;
+esac

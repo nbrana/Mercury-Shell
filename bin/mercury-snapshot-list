@@ -1,21 +1,58 @@
 #!/usr/bin/env bash
-# List root snapshots (snapper). Snapshots on Limine are picked from its boot menu. Mercury does not port that menu.
-# Usage: mercury-snapshot-list
+# List root snapshots with snapper. With --menu, print one "label<TAB>number" line per snapshot,
+# for the menu's list row (the number goes to mercury-snapshot-restore). snapper reads the root
+# config as your user only when the config allows it (see the message below for the one-time step).
+# Usage: mercury-snapshot-list [--menu]
+# Exit: 0 listed, 1 snapper missing or failed, 2 usage.
 set -euo pipefail
 
-if (( $# != 0 )); then
-  echo "Usage: mercury-snapshot-list" >&2
+usage() {
+  echo "Usage: mercury-snapshot-list [--menu]" >&2
   exit 2
-fi
+}
+
+menu=0
+for arg in "$@"; do
+  case "$arg" in
+    --menu) menu=1 ;;
+    *) usage ;;
+  esac
+done
 
 if ! command -v snapper >/dev/null 2>&1; then
-  echo "snapper is missing. Install it: sudo pacman -S snapper" >&2
+  echo "snapper is missing. Install it: mercury-pkg-add snapper" >&2
   exit 1
 fi
 
-if command -v limine-entry-tool >/dev/null 2>&1; then
-  echo "Boot loader: Limine (pick a snapshot from its menu at boot; press a key at the splash)"
+# Reads the root config as your user when snapper allows it (ALLOW_USERS). Otherwise it uses sudo,
+# but only from a terminal: the menu's list row runs without one, where sudo cannot ask.
+# --csvout lines are: number,date,description (the header and blank lines are skipped).
+list_args=(-c root --csvout list --columns number,date,description)
+if rows=$(snapper "${list_args[@]}" 2>/dev/null); then
+  :
+elif [[ -t 0 ]] && rows=$(sudo snapper "${list_args[@]}" 2>/dev/null); then
+  :
+else
+  echo "snapper needs root to read the root config. Allow your user once: sudo snapper -c root set-config ALLOW_USERS=$USER SYNC_ACL=yes" >&2
+  exit 1
 fi
 
-# snapper needs root to read the root config.
-sudo snapper -c root list
+if [[ -z $rows ]]; then
+  echo "No snapshots yet."
+  exit 0
+fi
+
+# Parse the CSV with Python's csv module, so a description with commas or quotes stays intact.
+# The description is everything after the date, so stray commas in it are rejoined.
+python3 -I -c '
+import csv, sys
+menu = sys.argv[1] == "1"
+for row in csv.reader(sys.stdin):
+    if len(row) < 3 or not row[0].isdigit() or row[0] == "0":
+        continue
+    number, date, desc = row[0], row[1], ",".join(row[2:])
+    if menu:
+        print(f"#{number}  {date}  {desc}\t{number}")
+    else:
+        print(f"{number:>5}  {date}  {desc}")
+' "$menu" <<<"$rows"

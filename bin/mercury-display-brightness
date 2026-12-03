@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# Brightness per display, for the display panel: the built-in panel (eDP, LVDS, DSI) through
+# brightnessctl's backlight class, external monitors through DDC/CI with ddcutil (VCP 0x10).
+# Port of omarchy-brightness-display without its OSD. Each tool is optional: a display whose
+# tool is missing (or that refuses DDC) is simply left out of `list`.
+#
+# Usage: mercury-display-brightness list                     JSON {"eDP-1": 45, "DP-1": 70}
+#        mercury-display-brightness get <output>             the percent, exit 1 if unknown
+#        mercury-display-brightness [--dry-run] set <output> <percent|+N|-N>
+#        mercury-display-brightness tools                    JSON {"brightnessctl": bool, "ddcutil": bool}
+# <output> is a niri connector name (niri msg outputs). Percent is clamped to 1..100.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-display-brightness list | get <output> | [--dry-run] set <output> <percent|+N|-N> | tools" >&2
+  exit 2
+}
+
+dry_run=false
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=true
+  shift
+fi
+(( $# >= 1 )) || usage
+cmd=$1
+shift
+
+has() { command -v "$1" >/dev/null 2>&1; }
+
+is_internal() {
+  [[ $1 =~ ^(eDP|LVDS|DSI)- ]]
+}
+
+valid_output() {
+  [[ $1 =~ ^[A-Za-z0-9._-]+$ ]]
+}
+
+# The connector -> I2C bus map from `ddcutil detect`, cached for a few minutes because a
+# detect takes seconds. Lines: "<connector><TAB><bus number>".
+ddc_cache="${XDG_RUNTIME_DIR:-/tmp}/mercury-ddc-buses"
+
+ddc_map() {
+  if [[ -s $ddc_cache ]] && [[ -n $(find "$ddc_cache" -mmin -5 2>/dev/null) ]]; then
+    cat "$ddc_cache"
+    return 0
+  fi
+  local tmp
+  tmp=$(mktemp "${ddc_cache}.XXXXXX")
+  LC_ALL=C timeout 15 ddcutil detect 2>/dev/null | awk '
+    /^Display [0-9]+/ { bus = ""; conn = ""; ok = 1; next }
+    /^Invalid display/ { ok = 0; next }
+    /I2C bus:/ { bus = $NF; sub(/.*i2c-/, "", bus) }
+    /DRM connector:/ {
+      conn = $NF
+      sub(/^card[0-9]+-/, "", conn)
+      if (ok && bus != "" && conn != "") print conn "\t" bus
+    }' >"$tmp" || true
+  mv -f "$tmp" "$ddc_cache"
+  cat "$ddc_cache"
+}
+
+ddc_bus() {
+  ddc_map | awk -F'\t' -v c="$1" '$1 == c { print $2; exit }'
+}
+
+backlight_get() {
+  local line
+  line=$(brightnessctl -m -c backlight info 2>/dev/null | head -n 1) || return 1
+  [[ -n $line ]] || return 1
+  # name,class,current,percent%,max
+  local pct
+  pct=$(cut -d, -f4 <<<"$line")
+  pct=${pct%\%}
+  [[ $pct =~ ^[0-9]+$ ]] || return 1
+  echo "$pct"
+}
+
+ddc_get() {
+  local bus=$1 out cur max
+  out=$(LC_ALL=C timeout 5 ddcutil --bus "$bus" getvcp 10 --brief 2>/dev/null) || return 1
+  # "VCP 10 C <current> <max>"
+  read -r _ _ _ cur max <<<"$out"
+  [[ $cur =~ ^[0-9]+$ && $max =~ ^[0-9]+$ ]] || return 1
+  (( max > 0 )) || return 1
+  echo $(( (cur * 100 + max / 2) / max ))
+}
+
+get_one() {
+  local name=$1 bus
+  if is_internal "$name"; then
+    has brightnessctl || return 1
+    backlight_get
+  else
+    has ddcutil || return 1
+    bus=$(ddc_bus "$name")
+    [[ -n $bus ]] || return 1
+    ddc_get "$bus"
+  fi
+}
+
+# Connected outputs, from niri when it runs, else every DRM connector that is connected.
+outputs() {
+  if has niri && has jq && niri msg -j outputs >/dev/null 2>&1; then
+    niri msg -j outputs | jq -r 'to_entries[] | select(.value.logical != null) | .key'
+    return 0
+  fi
+  local status
+  for status in /sys/class/drm/card*-*/status; do
+    [[ -r $status && $(<"$status") == connected ]] || continue
+    status=${status%/status}
+    status=${status##*/}
+    echo "${status#card*-}"
+  done
+}
+
+clamp() {
+  local v=$1
+  (( v < 1 )) && v=1
+  (( v > 100 )) && v=100
+  echo "$v"
+}
+
+case "$cmd" in
+  tools)
+    (( $# == 0 )) || usage
+    printf '{"brightnessctl":%s,"ddcutil":%s}\n' \
+      "$(has brightnessctl && echo true || echo false)" "$(has ddcutil && echo true || echo false)"
+    ;;
+  list)
+    (( $# == 0 )) || usage
+    sep=""
+    printf '{'
+    while IFS= read -r name; do
+      [[ -n $name ]] && valid_output "$name" || continue
+      if pct=$(get_one "$name"); then
+        printf '%s"%s":%d' "$sep" "$name" "$pct"
+        sep=","
+      fi
+    done < <(outputs)
+    printf '}\n'
+    ;;
+  get)
+    (( $# == 1 )) || usage
+    valid_output "$1" || usage
+    get_one "$1"
+    ;;
+  set)
+    (( $# == 2 )) || usage
+    name=$1
+    value=$2
+    valid_output "$name" || usage
+    [[ $value =~ ^[+-]?[0-9]+%?$ ]] || usage
+    value=${value%\%}
+    if [[ $value == [+-]* ]]; then
+      cur=$(get_one "$name") || { echo "mercury-display-brightness: no brightness control for $name" >&2; exit 1; }
+      value=$(clamp $((cur + value)))
+    else
+      value=$(clamp "$value")
+    fi
+    if is_internal "$name"; then
+      if ! has brightnessctl; then
+        echo "mercury-display-brightness: install brightnessctl to change the built-in display's brightness" >&2
+        exit 1
+      fi
+      if [[ $dry_run == true ]]; then
+        echo "would run: brightnessctl -q -c backlight set $value%"
+      else
+        brightnessctl -q -c backlight set "$value%"
+      fi
+    else
+      if ! has ddcutil; then
+        echo "mercury-display-brightness: install ddcutil to change an external monitor's brightness" >&2
+        exit 1
+      fi
+      bus=$(ddc_bus "$name")
+      if [[ -z $bus ]]; then
+        echo "mercury-display-brightness: $name does not answer DDC/CI (is i2c-dev loaded and are you in the i2c group?)" >&2
+        exit 1
+      fi
+      # VCP 0x10 runs 0..max, and max is not always 100.
+      max=100
+      if out=$(LC_ALL=C timeout 5 ddcutil --bus "$bus" getvcp 10 --brief 2>/dev/null); then
+        read -r _ _ _ _ m <<<"$out"
+        [[ $m =~ ^[0-9]+$ ]] && (( m > 0 )) && max=$m
+      fi
+      raw=$(( (value * max + 50) / 100 ))
+      if [[ $dry_run == true ]]; then
+        echo "would run: ddcutil --noverify --bus $bus setvcp 10 $raw"
+      else
+        LC_ALL=C timeout 5 ddcutil --noverify --bus "$bus" setvcp 10 "$raw" >/dev/null
+      fi
+    fi
+    echo "$value"
+    ;;
+  -h | --help) usage ;;
+  *) usage ;;
+esac

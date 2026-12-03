@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# mercury-browser-policy: the root half of browser theming. Writes the Chromium-family
+# managed policy color.json ({"BrowserThemeColor": "#rrggbb", "BrowserColorScheme":
+# "device"}) into each browser's policy directory that exists, as Omarchy's
+# theme-set-browser-policy does. install.sh installs this to
+# /usr/local/libexec/mercury/mercury-browser-policy, root-owned, and the polkit rule in
+# /etc/polkit-1/rules.d/50-mercury.rules lets the active local session run it through
+# pkexec without a password. mercury-theme-set-browser is the user half.
+# Usage: mercury-browser-policy <rrggbb>    (six lowercase hex digits, no #)
+# Exit: 0 written (or nothing to write), 1 a write failed, 2 usage.
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin
+
+POLICY_DIRS=(
+  /etc/chromium/policies/managed
+  /etc/opt/chrome/policies/managed
+  /etc/opt/edge/policies/managed
+  /etc/brave/policies/managed
+)
+
+if (($# != 1)) || [[ ! $1 =~ ^[0-9a-f]{6}$ ]]; then
+  echo "Usage: mercury-browser-policy <rrggbb>" >&2
+  exit 2
+fi
+color=$1
+
+if ((EUID != 0)); then
+  echo "mercury-browser-policy: must run as root (through pkexec)" >&2
+  exit 1
+fi
+
+# A directory (and every parent up to /etc) is used only when it is a real directory owned by
+# root and not writable by anyone else, so nobody else can swap it for a link meanwhile.
+safe_dir() {
+  local dir=$1
+  while [[ $dir != /etc && $dir != / ]]; do
+    [[ -d $dir && ! -L $dir ]] || return 1
+    [[ $(stat -c '%u' -- "$dir") == 0 ]] || return 1
+    (( (8#$(stat -c '%a' -- "$dir")) & 8#022 )) && return 1
+    dir=$(dirname -- "$dir")
+  done
+  return 0
+}
+
+failed=0
+staged=$(mktemp)
+trap 'rm -f -- "$staged"' EXIT
+printf '{"BrowserThemeColor": "#%s", "BrowserColorScheme": "device"}\n' "$color" >"$staged"
+
+for dir in "${POLICY_DIRS[@]}"; do
+  safe_dir "$dir" || continue
+  dest=$dir/color.json
+  if [[ -L $dest || -d $dest ]]; then
+    rm -rf -- "$dest" || { failed=1; continue; }
+  fi
+  install -m 0644 -o root -g root -T -- "$staged" "$dest" || failed=1
+done
+exit "$failed"

@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Restart one running process or service, to pick up changes or clear a stuck state.
+#   shell        the Mercury shell (qs kill, then qs -c mercury, detached), under a still of
+#                the screens (shell/restart-cover.qml); refused while the screen is locked
+#   browser      no Mercury process: close and reopen the browser (prints the hint)
+#   nightlight   the wlsunset night-light process (the shell starts it again when night light is on)
+#   audio        the user PipeWire services
+#   wifi         NetworkManager (sudo)
+#   bluetooth    bluetooth.service (sudo)
+#   trackpad     re-apply the input config (mercury-input-apply) and reload niri
+# Usage: mercury-update-restart [--dry-run] shell|browser|nightlight|audio|wifi|bluetooth|trackpad
+# Exit: 0 done, 1 failed, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-update-restart [--dry-run] shell|browser|nightlight|audio|wifi|bluetooth|trackpad" >&2
+  exit 2
+}
+
+dry_run=0
+target=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    shell | browser | nightlight | audio | wifi | bluetooth | trackpad) target=$arg ;;
+    *) usage ;;
+  esac
+done
+[[ -n $target ]] || usage
+
+run() {
+  if (( dry_run )); then
+    printf 'would run:'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+# Restarts the shell under a still of the screens (shell/restart-cover.qml), lifted once the
+# new shell's wallpaper is up (IPC cover ready) or after 4 s at most.
+restart_shell() {
+  local shell_dir cover_qml socket cover_pid deadline
+  shell_dir=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../shell" && pwd)
+  cover_qml=$shell_dir/restart-cover.qml
+  socket=${XDG_RUNTIME_DIR:-/run/user/$UID}/mercury-restart-cover.sock
+  cover_pid=""
+  if [[ -f $cover_qml ]]; then
+    rm -f -- "$socket"
+    qs -n -p "$cover_qml" >/dev/null 2>&1 </dev/null &
+    cover_pid=$!
+    disown "$cover_pid" 2>/dev/null || true
+    deadline=$((SECONDS + 2))
+    while ((SECONDS < deadline)) && kill -0 "$cover_pid" 2>/dev/null && [[ ! -S $socket ]]; do
+      sleep 0.05
+    done
+  fi
+
+  qs kill -c mercury >/dev/null 2>&1 || true
+  setsid -f qs -c mercury >/dev/null 2>&1 </dev/null
+
+  if [[ -n $cover_pid ]]; then
+    deadline=$((SECONDS + 4))
+    while ((SECONDS < deadline)); do
+      [[ $(timeout 1 qs -c mercury ipc call cover ready 2>/dev/null) == true ]] && break
+      sleep 0.1
+    done
+    [[ -S $socket ]] && python3 -c '
+import socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.settimeout(1)
+s.connect(sys.argv[1])
+s.sendall(b"reveal\n")
+' "$socket" 2>/dev/null || true
+  fi
+}
+
+case $target in
+  shell)
+    if (( dry_run )); then
+      echo "would cover the screens (shell/restart-cover.qml), restart qs -c mercury, then lift the cover"
+      exit 0
+    fi
+    # Killing the shell under a lock screen drops the lock; refuse instead.
+    if [[ $(timeout 1 qs -c mercury ipc call lock isLocked 2>/dev/null) == true ]]; then
+      echo "Refusing to restart the shell while the session is locked." >&2
+      exit 1
+    fi
+    restart_shell
+    ;;
+  browser)
+    echo "Mercury has no browser process of its own. Close the browser and open it again."
+    ;;
+  nightlight)
+    run pkill -x wlsunset || true
+    ;;
+  audio)
+    run systemctl --user restart pipewire pipewire-pulse wireplumber
+    ;;
+  wifi)
+    run sudo systemctl restart NetworkManager
+    ;;
+  bluetooth)
+    run sudo systemctl restart bluetooth
+    ;;
+  trackpad)
+    if (( dry_run )); then
+      echo "would run: mercury-input-apply, then niri msg action load-config-file"
+    else
+      mercury-input-apply
+      niri msg action load-config-file >/dev/null 2>&1 || true
+    fi
+    ;;
+esac

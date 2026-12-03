@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Mirrors the built-in display onto every external one, the closest niri has to
+# omarchy-hyprland-monitor-internal-mirror: niri has no output mirroring of its own, so each
+# external output gets a fullscreen wl-mirror window showing the built-in panel. "off" closes
+# those windows (the external outputs go back to extending the desktop). Needs wl-mirror.
+#
+# Usage: mercury-display-mirror status          JSON {"available", "on", "source", "targets", "missing"}
+#        mercury-display-mirror [--dry-run] on [--source <output>]
+#        mercury-display-mirror [--dry-run] off
+#        mercury-display-mirror [--dry-run] toggle
+# The default source is the first enabled eDP/LVDS/DSI output.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-display-mirror status | [--dry-run] on [--source <output>] | [--dry-run] off | [--dry-run] toggle" >&2
+  exit 2
+}
+
+dry_run=false
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=true
+  shift
+fi
+(( $# >= 1 )) || usage
+cmd=$1
+shift
+
+state_dir="${XDG_RUNTIME_DIR:-/tmp}/mercury-display-mirror"
+
+has() { command -v "$1" >/dev/null 2>&1; }
+
+for tool in niri jq; do
+  has "$tool" || { echo "mercury-display-mirror: needs $tool" >&2; exit 1; }
+done
+
+# Enabled outputs, one per line.
+enabled_outputs() {
+  niri msg -j outputs | jq -r 'to_entries[] | select(.value.logical != null) | .key'
+}
+
+internal_output() {
+  enabled_outputs | grep -E '^(eDP|LVDS|DSI)-' | head -n 1 || true
+}
+
+# Running mirrors: "<target><TAB><pid>" for each pid file whose process is still wl-mirror.
+running() {
+  local f pid target
+  [[ -d $state_dir ]] || return 0
+  for f in "$state_dir"/*.pid; do
+    [[ -e $f ]] || continue
+    target=${f##*/}
+    target=${target%.pid}
+    pid=$(<"$f")
+    if [[ $pid =~ ^[0-9]+$ && -r /proc/$pid/comm && $(</proc/"$pid"/comm) == wl-mirror* ]]; then
+      printf '%s\t%s\n' "$target" "$pid"
+    else
+      [[ $dry_run == true ]] || rm -f -- "$f"
+    fi
+  done
+}
+
+status() {
+  local src targets on available missing
+  src=$(internal_output)
+  targets=$(running | cut -f1 | jq -R . | jq -sc .)
+  on=false
+  [[ $targets != "[]" ]] && on=true
+  available=false
+  missing=""
+  if ! has wl-mirror; then
+    missing="wl-mirror"
+  elif [[ -n $src ]] && (( $(enabled_outputs | grep -cvxF -- "$src" || true) > 0 )); then
+    available=true
+  fi
+  jq -nc --arg src "$src" --argjson targets "$targets" --argjson on "$on" \
+    --argjson available "$available" --arg missing "$missing" \
+    '{available: $available, on: $on, source: $src, targets: $targets, missing: $missing}'
+}
+
+mirror_on() {
+  local src=${1:-}
+  has wl-mirror || { echo "mercury-display-mirror: install wl-mirror (pacman -S wl-mirror)" >&2; exit 1; }
+  [[ -n $src ]] || src=$(internal_output)
+  [[ -n $src ]] || { echo "mercury-display-mirror: no built-in display is on; pass --source" >&2; exit 1; }
+  [[ $src =~ ^[A-Za-z0-9._-]+$ ]] || usage
+  local target count=0 pid
+  [[ $dry_run == true ]] || mkdir -p -- "$state_dir"
+  while IFS= read -r target; do
+    [[ -n $target && $target != "$src" ]] || continue
+    if running | cut -f1 | grep -qxF -- "$target"; then
+      continue
+    fi
+    count=$((count + 1))
+    if [[ $dry_run == true ]]; then
+      echo "would run: wl-mirror --fullscreen-output $target $src"
+      continue
+    fi
+    setsid wl-mirror --fullscreen-output "$target" "$src" >/dev/null 2>&1 </dev/null &
+    pid=$!
+    printf '%s\n' "$pid" >"$state_dir/$target.pid"
+  done < <(enabled_outputs)
+  (( count > 0 )) || [[ -n $(running) ]] || { echo "mercury-display-mirror: no external display to mirror onto" >&2; exit 1; }
+}
+
+mirror_off() {
+  local target pid
+  while IFS=$'\t' read -r target pid; do
+    [[ -n $pid ]] || continue
+    if [[ $dry_run == true ]]; then
+      echo "would run: kill $pid   # wl-mirror on $target"
+    else
+      kill "$pid" 2>/dev/null || true
+      rm -f -- "$state_dir/$target.pid"
+    fi
+  done < <(running)
+}
+
+case "$cmd" in
+  status)
+    (( $# == 0 )) || usage
+    status
+    ;;
+  on)
+    source=""
+    if (( $# == 2 )) && [[ $1 == --source ]]; then
+      source=$2
+    elif (( $# != 0 )); then
+      usage
+    fi
+    mirror_on "$source"
+    ;;
+  off)
+    (( $# == 0 )) || usage
+    mirror_off
+    ;;
+  toggle)
+    (( $# == 0 )) || usage
+    if [[ -n $(running) ]]; then mirror_off; else mirror_on ""; fi
+    ;;
+  -h | --help) usage ;;
+  *) usage ;;
+esac

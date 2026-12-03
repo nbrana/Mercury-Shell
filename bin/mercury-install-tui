@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Install or remove terminal user interface apps. Official packages go through pacman and AUR
+# ones through yay (mercury-pkg-aur-add decides per package).
+#   mercury-install-tui [--dry-run]                 pick from the list and install (picker)
+#   mercury-install-tui [--dry-run] --remove PKG... remove packages (the remove row passes one)
+#   mercury-install-tui --list                      installed TUI packages as label<TAB>package
+# Exit: 0 done, 1 failed or nothing picked, 2 usage.
+set -euo pipefail
+
+# Package names for the TUI picker: yazi and btop are official; the rest may be AUR.
+TUIS=(yazi btop lazygit lazydocker k9s wiremix impala bluetui posting glow)
+
+usage() {
+  echo "Usage: mercury-install-tui [--dry-run]" >&2
+  echo "       mercury-install-tui [--dry-run] --remove <package>..." >&2
+  echo "       mercury-install-tui --list" >&2
+  exit 2
+}
+
+dry_run=0
+mode=install
+remove=()
+for arg in "$@"; do
+  case "$mode" in
+    remove)
+      [[ $arg == -* ]] && usage
+      remove+=("$arg")
+      continue
+      ;;
+  esac
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    --list) mode=list ;;
+    --remove) mode=remove ;;
+    *) usage ;;
+  esac
+done
+
+case $mode in
+  list)
+    for pkg in "${TUIS[@]}"; do
+      if pacman -Q -- "$pkg" >/dev/null 2>&1; then
+        printf '%s\t%s\n' "$pkg" "$pkg"
+      fi
+    done
+    ;;
+  remove)
+    (( ${#remove[@]} > 0 )) || usage
+    if (( dry_run )); then
+      echo "would run: mercury-pkg-drop ${remove[*]}"
+      exit 0
+    fi
+    mercury-pkg-drop "${remove[@]}"
+    ;;
+  install)
+    if (( dry_run )); then
+      echo "TUI apps: ${TUIS[*]}"
+      echo "would pick with mercury-pick and run: mercury-pkg-aur-add <picked>"
+      exit 0
+    fi
+    mapfile -t picked < <(mercury-pick --multi "TUI apps" "${TUIS[@]}") || true
+    if (( ${#picked[@]} == 0 )); then
+      echo "Nothing picked."
+      exit 1
+    fi
+    mercury-pkg-aur-add "${picked[@]}"
+    ;;
+esac

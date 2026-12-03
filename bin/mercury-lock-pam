@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Sets up the lock screen's PAM services, port of Omarchy's omarchy-apply-lock:
+#   /etc/pam.d/mercury-lock              password (from pam/mercury-lock), always
+#   /etc/pam.d/mercury-lock-fingerprint  fingerprint (from pam/mercury-lock-fingerprint),
+#                                        only while fprintd is installed and this user has
+#                                        an enrolled finger; removed when there is none
+# Overlays/Lock.qml watches both files, so a change takes effect without a restart.
+# install and remove need root: run them in a terminal (the menu's terminal rows do), where
+# sudo can ask for the password. Without a terminal the commands are printed instead.
+# Usage: mercury-lock-pam status
+#        mercury-lock-pam [--dry-run] install | remove-fingerprint
+# Exit: 0 done, 1 failed or needs a terminal, 2 usage.
+set -euo pipefail
+
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+ROOT=$(dirname -- "$(dirname -- "$SELF")")
+PASSWORD_SRC="$ROOT/pam/mercury-lock"
+FINGER_SRC="$ROOT/pam/mercury-lock-fingerprint"
+PASSWORD_DST=/etc/pam.d/mercury-lock
+FINGER_DST=/etc/pam.d/mercury-lock-fingerprint
+USER_NAME=${USER:-$(id -un)}
+dry_run=0
+
+usage() {
+  echo "Usage: mercury-lock-pam status | [--dry-run] install | [--dry-run] remove-fingerprint" >&2
+  exit 2
+}
+
+# "yes", "no" or "unknown" (fprintd could not be asked; leave things as they are).
+enrolled() {
+  if [[ ! -x /usr/bin/fprintd-list ]]; then
+    echo no
+    return
+  fi
+  local out
+  out=$(LC_ALL=C /usr/bin/fprintd-list "$USER_NAME" 2>&1 || true)
+  if grep -qE '^[[:space:]]*-[[:space:]]*#[0-9]+:' <<<"$out"; then
+    echo yes
+  elif grep -qi 'has no fingers enrolled' <<<"$out"; then
+    echo no
+  else
+    echo unknown
+  fi
+}
+
+# Runs a root command: with sudo on a terminal, printed otherwise.
+as_root() {
+  if ((dry_run)); then
+    printf 'would run: sudo'
+    printf ' %q' "$@"
+    printf '\n'
+    return 0
+  fi
+  if [[ ! -t 0 ]]; then
+    printf 'Run in a terminal: sudo'
+    printf ' %q' "$@"
+    printf '\n'
+    return 1
+  fi
+  sudo "$@"
+}
+
+same() {
+  [[ -f $2 ]] && cmp -s -- "$1" "$2"
+}
+
+status() {
+  local fp
+  fp=$(enrolled)
+  if [[ -f $PASSWORD_DST ]]; then
+    if same "$PASSWORD_SRC" "$PASSWORD_DST"; then echo "password:    installed"; else echo "password:    installed (differs from pam/mercury-lock)"; fi
+  else
+    echo "password:    missing (the lock refuses to lock without it)"
+  fi
+  if [[ -f $FINGER_DST ]]; then echo "fingerprint: installed"; else echo "fingerprint: not installed"; fi
+  echo "fprintd:     $([[ -x /usr/bin/fprintd-list ]] && echo installed || echo 'not installed')"
+  echo "enrolled:    $fp"
+}
+
+install_all() {
+  local failed=0 fp
+  if same "$PASSWORD_SRC" "$PASSWORD_DST"; then
+    echo "Password PAM service is up to date."
+  else
+    echo "Installing $PASSWORD_DST"
+    as_root install -m 644 -o root -g root -- "$PASSWORD_SRC" "$PASSWORD_DST" || failed=1
+  fi
+
+  fp=$(enrolled)
+  case $fp in
+    yes)
+      if same "$FINGER_SRC" "$FINGER_DST"; then
+        echo "Fingerprint PAM service is up to date."
+      else
+        echo "Installing $FINGER_DST"
+        as_root install -m 644 -o root -g root -- "$FINGER_SRC" "$FINGER_DST" || failed=1
+      fi
+      ;;
+    no)
+      if [[ -f $FINGER_DST ]]; then
+        echo "No enrolled finger: removing $FINGER_DST"
+        as_root rm -f -- "$FINGER_DST" || failed=1
+      else
+        echo "No enrolled finger (or fprintd is not installed): fingerprint unlock stays off."
+      fi
+      ;;
+    *)
+      echo "Could not ask fprintd about enrolled fingers; keeping the fingerprint setup as it is." >&2
+      ;;
+  esac
+  return "$failed"
+}
+
+remove_fingerprint() {
+  if [[ -f $FINGER_DST ]]; then
+    as_root rm -f -- "$FINGER_DST"
+  else
+    echo "Fingerprint unlock is not installed."
+  fi
+}
+
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=1
+  shift
+fi
+(($# == 1)) || usage
+
+case $1 in
+  status) status ;;
+  install) install_all ;;
+  remove-fingerprint) remove_fingerprint ;;
+  *) usage ;;
+esac

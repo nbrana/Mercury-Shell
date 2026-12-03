@@ -1,25 +1,48 @@
-#!/bin/bash
-# mercury-pick PROMPT [ITEM...]
+#!/usr/bin/env bash
+# dmenu-style picker in the Mercury menu, for scripts. Prints the answer on stdout.
 #
-# Shows a picker in the Mercury menu and prints the chosen item on stdout.
-# Exit status: 0 an item was chosen, 1 cancelled (Esc, or the menu closed the pick),
-# 2 failed (usage, no XDG_RUNTIME_DIR, or the Mercury shell is not running).
+# Usage:
+#   mercury-pick [--multi] PROMPT [ITEM...]     choose one item (--multi: Tab marks several;
+#                                               one item per output line)
+#   mercury-pick [--multi] PROMPT -             read the items from stdin, one per line
+#   mercury-pick --input [--password] PROMPT [PLACEHOLDER]
+#                                               ask for a line of text
+# In a single pick, Enter on no match returns the typed text (dmenu behaviour).
+# Exit status: 0 answered, 1 cancelled (Esc, or the menu closed the pick), 2 failed (usage,
+# no XDG_RUNTIME_DIR, or the Mercury shell is not running).
 #
 # Handoff (scripts and the shell meet through files in a private directory):
-#   1. This script writes the items, one per line, to $dir/items.
-#   2. It calls the menu over IPC:
-#        qs -c mercury ipc call menu pick PROMPT $dir/items $dir/result
-#      The menu (shell/Menu/Menu.qml, pick()) shows the list.
+#   1. The items go to $dir/items, one per line.
+#   2. The menu is called over IPC:
+#        qs -c mercury ipc call menu select PROMPT $dir/items $dir/result <multi>
+#        qs -c mercury ipc call menu input PROMPT PLACEHOLDER $dir/result <password>
+#      (shell/Menu/Menu.qml, pick() and askInput()).
 #   3. Enter or Esc makes the menu write $dir/result atomically (temp file, then rename).
-#      Line 1 is "ok" or "cancel". Line 2 is the chosen item when it is "ok".
-#   4. This script polls for $dir/result, reads it, removes $dir and exits.
+#      Line 1 is "ok" or "cancel"; every further line is one chosen value.
+#   4. This script waits for $dir/result, prints the values, removes $dir and exits.
 # Items must be single lines. Blank items are dropped.
+set -euo pipefail
 
-if (( $# < 1 )); then
-  echo "usage: mercury-pick PROMPT [ITEM...]" >&2
+usage() {
+  echo "Usage: mercury-pick [--multi] PROMPT [ITEM... | -]" >&2
+  echo "       mercury-pick --input [--password] PROMPT [PLACEHOLDER]" >&2
   exit 2
-fi
+}
 
+multi=false input=false password=false
+while (($#)); do
+  case "$1" in
+    --multi) multi=true ;;
+    --input) input=true ;;
+    --password) password=true ;;
+    -h | --help) usage ;;
+    --) shift; break ;;
+    -?*) usage ;;
+    *) break ;;
+  esac
+  shift
+done
+(($# >= 1)) || usage
 prompt=$1
 shift
 
@@ -30,26 +53,46 @@ fi
 
 dir=$(mktemp -d "$XDG_RUNTIME_DIR/mercury-pick.XXXXXX") || exit 2
 trap 'rm -rf -- "$dir"' EXIT
-
-items=$dir/items
 result=$dir/result
-printf '%s\n' "$@" > "$items"
 
-if ! qs -c mercury ipc call menu pick "$prompt" "$items" "$result" > /dev/null; then
-  echo "mercury-pick: the Mercury shell is not running" >&2
-  exit 2
+if $input; then
+  (($# <= 1)) || usage
+  if ! qs -c mercury ipc call menu input "$prompt" "${1:-}" "$result" "$password" >/dev/null 2>&1; then
+    echo "mercury-pick: the Mercury shell is not running" >&2
+    exit 2
+  fi
+else
+  items=$dir/items
+  if (($# == 1)) && [[ $1 == - ]]; then
+    grep -v '^[[:space:]]*$' >"$items" || true
+  else
+    for item in "$@"; do
+      [[ -n ${item//[[:space:]]/} ]] && printf '%s\n' "${item//$'\n'/ }"
+    done >"$items"
+  fi
+  if ! qs -c mercury ipc call menu select "$prompt" "$items" "$result" "$multi" >/dev/null 2>&1; then
+    echo "mercury-pick: the Mercury shell is not running" >&2
+    exit 2
+  fi
 fi
 
-# Poll for the result. A picker waits on a person, so a short interval costs nothing,
-# and the file only appears once the menu has finished writing it.
+# Poll for the result. A picker waits on a person, so a short interval costs nothing, and the
+# file only appears once the menu has finished writing it. Stop if the shell goes away.
+ticks=0
 while [[ ! -e $result ]]; do
   sleep 0.1
+  ticks=$((ticks + 1))
+  if ((ticks % 50 == 0)) && ! qs -c mercury ipc show >/dev/null 2>&1; then
+    echo "mercury-pick: the Mercury shell stopped" >&2
+    exit 2
+  fi
 done
 
-{ IFS= read -r status; IFS= read -r choice; } < "$result"
+{
+  IFS= read -r status || status=cancel
+  mapfile -t values
+} <"$result"
 
-if [[ $status != ok ]]; then
-  exit 1
-fi
-
-printf '%s\n' "$choice"
+[[ $status == ok ]] || exit 1
+((${#values[@]} > 0)) || exit 1
+printf '%s\n' "${values[@]}"

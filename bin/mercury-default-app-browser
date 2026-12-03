@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Show or set the default web browser (the XDG http/https handler). Port of omarchy-default-browser.
-# Usage: mercury-default-app-browser [--dry-run] [list | current | <chromium|chrome|brave|brave-origin|edge|firefox|zen|ladybird>]
+# Usage: mercury-default-app-browser [--dry-run] [list | current | launch [--private] | <chromium|chrome|brave|brave-origin|edge|firefox|zen|ladybird>]
+#   launch            open the default browser (the Super+Shift+Return bind)
+#   launch --private open a private window (the Super+Shift+Alt+B bind)
 set -euo pipefail
 
 BROWSERS=(chromium chrome brave brave-origin edge firefox zen ladybird)
 
 usage() {
-  echo "Usage: mercury-default-app-browser [--dry-run] [list | current | <$(IFS='|'; echo "${BROWSERS[*]}")>]" >&2
+  echo "Usage: mercury-default-app-browser [--dry-run] [list | current | launch [--private] | <$(IFS='|'; echo "${BROWSERS[*]}")>]" >&2
   exit 2
 }
 
@@ -101,11 +103,56 @@ set_browser() {
   echo "Default browser set to $BROWSER_LABEL"
 }
 
+# Opens the default browser, or a private window with --private. The browser is the one whose
+# desktop ID is the current default. Ladybird has no private mode, so --private fails for it.
+launch_browser() {
+  local private=0 id cmd="" name="" arg
+  local -a flags=()
+  for arg in "$@"; do
+    case "$arg" in
+      --private) private=1 ;;
+      *) usage ;;
+    esac
+  done
+  id=$(current_desktop)
+  for name in "${BROWSERS[@]}"; do
+    load_browser "$name"
+    if [[ $BROWSER_DESKTOP == "$id" ]]; then
+      cmd=$BROWSER_CMD
+      break
+    fi
+  done
+  if [[ -z $cmd ]]; then
+    echo "No known default browser is set. Run: mercury-default-app-browser <name>" >&2
+    exit 1
+  fi
+  if (( private )); then
+    case "$name" in
+      chromium | chrome | brave | brave-origin) flags=(--incognito) ;;
+      edge) flags=(--inprivate) ;;
+      firefox | zen) flags=(--private-window) ;;
+      *)
+        echo "$BROWSER_LABEL has no private window mode." >&2
+        exit 1
+        ;;
+    esac
+  fi
+  if (( dry_run )); then
+    echo "would run: $cmd ${flags[*]:-}"
+    return 0
+  fi
+  setsid -f "$cmd" "${flags[@]}" </dev/null >/dev/null 2>&1
+}
+
 dry_run=0
 if [[ ${1:-} == "--dry-run" ]]; then
   dry_run=1
   shift
 fi
+
+case "${1:-current}" in
+  launch) shift; launch_browser "$@"; exit 0 ;;
+esac
 
 (( $# <= 1 )) || usage
 

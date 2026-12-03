@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Turns the displays (and the keyboard backlight) off or back on, for the lock screen and
+# the idle displays-off step (Overlays/Lock.qml, Overlays/Idle.qml). Port of Omarchy's
+# omarchy-brightness-display off / omarchy-system-wake, on niri:
+#   off     saves the keyboard backlight level and turns it off (brightnessctl, when there
+#           is a *kbd_backlight* device), then `niri msg action power-off-monitors`.
+#           niri powers the monitors back on by itself at the next input.
+#   on      `niri msg action power-on-monitors`, then restores the saved keyboard
+#           backlight level.
+#   status  prints whether a keyboard backlight was found and its saved state.
+# Usage: mercury-lock-displays [--dry-run] off | on | status
+set -euo pipefail
+
+KBD='*kbd_backlight*'
+state_dir="${XDG_RUNTIME_DIR:-/tmp/mercury-$UID}/mercury"
+saved="$state_dir/kbd-backlight-off"
+dry_run=0
+
+usage() {
+  echo "Usage: mercury-lock-displays [--dry-run] off | on | status" >&2
+  exit 2
+}
+
+run() {
+  if ((dry_run)); then
+    printf 'would run:'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+have_kbd() {
+  command -v brightnessctl >/dev/null 2>&1 && brightnessctl -m -d "$KBD" info >/dev/null 2>&1
+}
+
+off() {
+  if have_kbd; then
+    # -s saves the current level in brightnessctl's own state, -r brings it back.
+    if run brightnessctl -q -s -d "$KBD" set 0; then
+      ((dry_run)) || { mkdir -p -m 700 -- "$state_dir" && : >"$saved"; }
+    fi
+  fi
+  run niri msg action power-off-monitors
+}
+
+on() {
+  run niri msg action power-on-monitors || true
+  if [[ -e $saved ]] && have_kbd; then
+    run brightnessctl -q -r -d "$KBD" || true
+    ((dry_run)) || rm -f -- "$saved"
+  fi
+}
+
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=1
+  shift
+fi
+(($# == 1)) || usage
+
+case $1 in
+  off) off ;;
+  on) on ;;
+  status)
+    if have_kbd; then echo "keyboard backlight: yes"; else echo "keyboard backlight: no"; fi
+    if [[ -e $saved ]]; then echo "saved level: yes"; else echo "saved level: no"; fi
+    ;;
+  *) usage ;;
+esac

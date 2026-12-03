@@ -41,7 +41,7 @@ Item {
     var needle = String(query || "").trim().toLowerCase()
     if (!needle) return list
     var out = []
-    for (var i = 0; i < list.length; i++)
+    for (let i = 0; i < list.length; i++)
       if (list[i].k.toLowerCase().indexOf(needle) !== -1) out.push(list[i])
     return out
   }

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Docker without sudo: add your user to the docker group, then enable the daemon. Docker is
+# installed from the repositories first. Membership applies after you log in again, so the menu
+# runs this in a terminal, which says so at the end.
+# Usage: mercury-setup-docker [--dry-run] sudoless
+# Exit: 0 done (or would be), 1 failed, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-setup-docker [--dry-run] sudoless" >&2
+  exit 2
+}
+
+dry_run=0
+action=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    sudoless) action=$arg ;;
+    *) usage ;;
+  esac
+done
+[[ $action == sudoless ]] || usage
+
+if (( dry_run )); then
+  echo "would run: mercury-pkg-add docker docker-compose docker-buildx"
+  echo "would run: sudo systemctl enable --now docker.socket"
+  echo "would run: sudo gpasswd -a $USER docker"
+  exit 0
+fi
+
+mercury-pkg-add docker docker-compose docker-buildx
+sudo systemctl enable --now docker.socket
+sudo gpasswd -a "$USER" docker
+echo "Added $USER to the docker group. Log out and back in, then run: docker ps"

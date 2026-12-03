@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Switch the GPU mode with supergfxctl (for laptops with a hybrid graphics setup). Hybrid lets the
+# discrete GPU run apps on demand; integrated uses only the built-in GPU. supergfxctl talks to its
+# own daemon, so it needs no sudo. A change can ask you to log out.
+#   hybrid        supergfxctl -m Hybrid
+#   integrated    supergfxctl -m Integrated
+# Usage: mercury-setup-gpu [--dry-run] hybrid|integrated
+# Exit: 0 done (or would be), 1 supergfxctl missing or failed, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-setup-gpu [--dry-run] hybrid|integrated" >&2
+  exit 2
+}
+
+dry_run=0
+mode=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    hybrid) mode=Hybrid ;;
+    integrated) mode=Integrated ;;
+    *) usage ;;
+  esac
+done
+[[ -n $mode ]] || usage
+
+if ! command -v supergfxctl >/dev/null 2>&1; then
+  echo "supergfxctl is not installed. Install it from the AUR: mercury-pkg-aur-add supergfxctl" >&2
+  exit 1
+fi
+
+if (( dry_run )); then
+  echo "would run: supergfxctl -m $mode"
+  exit 0
+fi
+
+supergfxctl -m "$mode"
+echo "GPU mode set to $mode. Log out if the change asks for it."

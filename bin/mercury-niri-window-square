@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# mercury-niri-window-square: toggle a square, centred column for the focused window
+# (Super+Ctrl+Backspace). Omarchy's single-window square aspect stops one window from
+# stretching across a wide screen; niri scrolls instead of stretching, so the closest match
+# is to make the column as wide as the screen is tall and centre it. Run again to go back to
+# Mercury's default column width (49%).
+# Usage: mercury-niri-window-square [toggle|on|off]
+set -euo pipefail
+
+DEFAULT_WIDTH="49%"
+
+usage() {
+  echo "Usage: mercury-niri-window-square [toggle|on|off]" >&2
+  exit 2
+}
+
+(($# <= 1)) || usage
+mode=${1:-toggle}
+[[ $mode =~ ^(toggle|on|off)$ ]] || usage
+
+for tool in niri jq; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "mercury-niri-window-square: needs $tool" >&2; exit 1; }
+done
+
+win=$(niri msg -j focused-window)
+[[ $win != null ]] || exit 0
+[[ $(jq -r '.is_floating' <<<"$win") == false ]] || exit 0
+
+out=$(niri msg -j focused-output)
+# The usable height, less a little for the bar and the gaps.
+side=$(jq -r '((.logical.height // 0) * 0.94) | floor' <<<"$out")
+[[ $side =~ ^[0-9]+$ && $side -gt 0 ]] || exit 1
+width=$(jq -r '.layout.tile_size[0] | floor' <<<"$win")
+
+if [[ $mode == toggle ]]; then
+  # Within a few pixels of the square width counts as square.
+  if ((width >= side - 8 && width <= side + 8)); then mode=off; else mode=on; fi
+fi
+
+if [[ $mode == on ]]; then
+  niri msg action set-column-width "$side" >/dev/null
+  niri msg action center-column >/dev/null
+else
+  niri msg action set-column-width "$DEFAULT_WIDTH" >/dev/null
+fi

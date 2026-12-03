@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Makes a node the default output or input and moves the streams that are playing (or recording)
+# onto it. Port of omarchy-audio-output-set-default and omarchy-audio-input-set-default.
+# Only application streams move: a DSP filter's own stream (no application.name, or EasyEffects)
+# and a filter's capture half (node.link-group) are the processing itself and stay put.
+# Usage: mercury-audio-set-default [--dry-run] <output|input> <node-id> <node-name>
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-audio-set-default [--dry-run] <output|input> <node-id> <node-name>" >&2
+  exit 2
+}
+
+dry_run=false
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=true
+  shift
+fi
+(( $# == 3 )) || usage
+kind=$1
+node_id=$2
+node_name=$3
+case "$kind" in
+  output | input) ;;
+  *) usage ;;
+esac
+[[ $node_id =~ ^[0-9]+$ ]] || usage
+[[ -n $node_name && $node_name != -* ]] || usage
+
+run() {
+  if [[ $dry_run == true ]]; then
+    printf 'would run:'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    timeout 2 "$@" >/dev/null 2>&1 || true
+  fi
+}
+
+if command -v wpctl >/dev/null 2>&1; then
+  run wpctl set-default "$node_id"
+fi
+if ! command -v pactl >/dev/null 2>&1; then
+  exit 0
+fi
+
+if [[ $kind == output ]]; then
+  run pactl set-default-sink "$node_name"
+  mapfile -t inputs < <(LC_ALL=C timeout 2 pactl list sink-inputs 2>/dev/null | awk '
+    /^Sink Input #/ {id = substr($3, 2)}
+    /application\.name = / {
+      app = $0
+      sub(/.*application\.name = "/, "", app)
+      sub(/"$/, "", app)
+      if (app != "EasyEffects") print id
+    }' || true)
+  for input in "${inputs[@]}"; do
+    [[ -n $input ]] && run pactl move-sink-input "$input" "$node_name"
+  done
+else
+  run pactl set-default-source "$node_name"
+  mapfile -t outputs < <(LC_ALL=C timeout 2 pactl list source-outputs 2>/dev/null | awk '
+    /^Source Output #/ { if (id != "" && !filter) print id; id = substr($3, 2); filter = 0 }
+    /^[[:space:]]*node\.link-group = / { filter = 1 }
+    END { if (id != "" && !filter) print id }' || true)
+  for output in "${outputs[@]}"; do
+    [[ -n $output ]] && run pactl move-source-output "$output" "$node_name"
+  done
+fi

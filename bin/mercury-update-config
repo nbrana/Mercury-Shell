@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Reset one part of the Mercury configuration to its defaults. The current file (or directory)
+# is moved aside to <name>.bak-<time>, never deleted, so a reset can be undone by moving it back.
+#   shell     ~/.config/mercury/shell.json   (defaults apply again, merged with the built-in ones)
+#   dock      the "dock" section of shell.json only (position, visibility, pinned apps); the
+#             whole file is copied to shell.json.bak-<time> first
+#   menu      ~/.config/mercury/menu.json    (your own menu rows; the built-in menu stays)
+#   niri      ~/.config/niri/config.kdl and ~/.config/mercury/niri/ are re-linked by mercury-install
+#   tmux      ~/.config/tmux/tmux.conf       (restore it with mercury-dotfiles-install)
+#   install   re-run mercury-install, which links the configs and creates missing state
+# Usage: mercury-update-config [--dry-run] [--yes] shell|dock|menu|niri|tmux|install
+# Exit: 0 done, 1 failed or cancelled, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-update-config [--dry-run] [--yes] shell|dock|menu|niri|tmux|install" >&2
+  exit 2
+}
+
+dry_run=0
+assume_yes=0
+target=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    --yes) assume_yes=1 ;;
+    shell | dock | menu | niri | tmux | install) target=$arg ;;
+    *) usage ;;
+  esac
+done
+[[ -n $target ]] || usage
+
+stamp=$(date +%Y%m%d-%H%M%S)
+config=$HOME/.config/mercury
+case $target in
+  shell | dock) path=$config/shell.json ;;
+  menu) path=$config/menu.json ;;
+  niri) path=$HOME/.config/niri/config.kdl ;;
+  tmux) path=$HOME/.config/tmux/tmux.conf ;;
+  install) path="" ;;
+esac
+
+if [[ $target == install ]]; then
+  if (( dry_run )); then
+    echo "would run: mercury-install"
+    exit 0
+  fi
+  exec mercury-install
+fi
+
+if [[ ! -e $path ]]; then
+  echo "Nothing to reset: $path does not exist."
+  exit 0
+fi
+
+if [[ $target == dock ]]; then
+  if ! jq -e 'has("dock")' "$path" >/dev/null 2>&1; then
+    echo "Nothing to reset: the dock already uses the defaults."
+    exit 0
+  fi
+  if (( dry_run )); then
+    echo "would copy $path to $path.bak-$stamp"
+    echo "would run: mercury-config unset dock"
+    exit 0
+  fi
+  cp -- "$path" "$path.bak-$stamp"
+  mercury-config unset dock
+  echo "Saved a copy: $path.bak-$stamp"
+  echo "Reset the dock."
+  exit 0
+fi
+
+if (( dry_run )); then
+  echo "would move $path to $path.bak-$stamp"
+  [[ $target == niri ]] && echo "then: mercury-install (re-links the niri config)"
+  [[ $target == tmux ]] && echo "then: mercury-dotfiles-install (restores the tmux config)"
+  exit 0
+fi
+
+if (( ! assume_yes )); then
+  if [[ ! -t 0 ]]; then
+    echo "No terminal to confirm on. Pass --yes to reset without asking." >&2
+    exit 1
+  fi
+  read -r -p "Move $path aside and reset $target? [y/N] " answer
+  [[ ${answer,,} == y || ${answer,,} == yes ]] || { echo "Cancelled."; exit 1; }
+fi
+
+mv -- "$path" "$path.bak-$stamp"
+echo "Moved aside: $path.bak-$stamp"
+
+case $target in
+  niri) mercury-install ;;
+  tmux) mercury-dotfiles-install ;;
+esac
+echo "Reset $target."

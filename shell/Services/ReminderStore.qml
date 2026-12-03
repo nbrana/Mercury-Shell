@@ -12,6 +12,7 @@ import qs.Commons
 //   count        number pending
 //   add(text, whenIso)  adds one, returns its id ("" if rejected)
 //   remove(id)   deletes one          clear()   deletes all
+//   summarize()  sends the pending ones as one notification
 Singleton {
   id: root
 
@@ -36,6 +37,22 @@ Singleton {
     root.setItems(root.items.filter(function (item) { return item.id !== String(id) }))
   }
 
+  // Sends the pending reminders as one notification: "in 4m 30s (14:05)  text" per line.
+  function summarize() {
+    if (!root.loaded) return
+    if (root.items.length === 0) {
+      Util.run(["notify-send", "--app-name=Mercury", "--", "Reminders", "None pending"])
+      return
+    }
+    var now = Date.now()
+    var lines = root.items.map(function (item) {
+      var secs = Math.max(0, Math.round((item.at - now) / 1000))
+      var left = secs >= 60 ? Math.floor(secs / 60) + "m " + (secs % 60) + "s" : secs + "s"
+      return "in " + left + " (" + Qt.formatTime(new Date(item.at), "HH:mm") + ")  " + item.text
+    })
+    Util.run(["notify-send", "--app-name=Mercury", "--", "Reminders", lines.join("\n")])
+  }
+
   function clear() {
     if (root.loaded) root.setItems([])
   }
@@ -48,8 +65,8 @@ Singleton {
   function sanitize(data) {
     var out = []
     if (!Array.isArray(data)) return out
-    for (var i = 0; i < data.length; i++) {
-      var item = data[i]
+    for (let i = 0; i < data.length; i++) {
+      let item = data[i]
       if (item && typeof item.id === "string" && typeof item.text === "string" && typeof item.at === "number")
         out.push({ id: item.id, text: item.text, at: item.at })
     }
@@ -68,7 +85,7 @@ Singleton {
     var due = root.items.filter(function (item) { return item.at <= now })
     if (due.length === 0) return
     root.setItems(root.items.filter(function (item) { return item.at > now }))
-    for (var i = 0; i < due.length; i++)
+    for (let i = 0; i < due.length; i++)
       Util.run(["notify-send", "--app-name=Mercury", "--", "Reminder", due[i].text])
   }
 

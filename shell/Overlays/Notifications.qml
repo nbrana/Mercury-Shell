@@ -1,216 +1,228 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
-import Quickshell.Io
 import Quickshell.Wayland
-import qs.Commons
 import qs.Services
 import qs.Ui
 
-// Toast stack for desktop notifications, drawn on the focused output (the first screen
-// when niri reports none). The state and rules live in Services/Notifier.qml; this file
-// only draws it. A click runs the default action, closes the toast, and marks it read.
-// IPC target `notifications`:  notifications toggleDnd | clear
-Item {
+// The notification deck: one layer surface per output, mapped only on the deck's
+// output (Notifier.targetDisplayName) while it has cards. The engine, the rules and the
+// `notifications` IPC target live in Services/Notifier.qml; this file draws the cards
+// (NotificationToast.qml) and turns the pointer into deck hover: hovering a deck fans
+// it out, and new cards wait while you read. In keyboard mode the surface takes the
+// keyboard and hands keys to Notifier.keyboardPressed.
+Scope {
   id: root
 
-  readonly property real toastWidth: Theme.barHeight * 12
-  readonly property int pad: Theme.radius * 2
-  readonly property var output: Niri.focusedScreen || Quickshell.screens[0]
-  readonly property int topOffset: Config.get("bar.position", "top") === "top"
-    ? Number(Config.get("bar.height", Theme.barHeight)) + Theme.radius
-    : Theme.radius
+  Variants {
+    model: Quickshell.screens
 
-  IpcHandler {
-    target: "notifications"
+    PanelWindow {
+      id: surface
 
-    function toggleDnd(): string {
-      Notifier.toggleDnd()
-      return "ok"
-    }
+      required property var modelData
+      screen: modelData
 
-    function clear(): string {
-      Notifier.clear()
-      return "ok"
-    }
-  }
+      readonly property string outputName: String(modelData.name)
+      readonly property bool showingNotifications: Notifier.showsOn(outputName)
+      readonly property var deckMargins: Notifier.marginsFor(outputName)
+      readonly property int maxCardWidth: Math.min(Notifier.maxNotificationWidth,
+          Math.max(Notifier.notificationWidth, Math.round(modelData.width * 0.6)))
+      readonly property bool takesKeyboard: Notifier.keyboardMode && showingNotifications
 
-  PanelWindow {
-    id: panel
-    screen: root.output
-    visible: Notifier.toastModel.count > 0
-    color: "transparent"
-    anchors.top: true
-    anchors.right: true
-    margins.top: root.topOffset
-    margins.right: Theme.radius
-    exclusiveZone: 0
-    implicitWidth: stack.width
-    implicitHeight: stack.height
-    WlrLayershell.namespace: "mercury-notifications"
-    WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-    // Only the toasts take clicks; the rest of the window is see-through to the desktop.
-    mask: Region { item: stack }
+      // A surface that just gained the keyboard does not hand its first key to an
+      // item on its own, so the key catcher takes focus explicitly.
+      onTakesKeyboardChanged: if (takesKeyboard) Qt.callLater(function() {
+        if (surface.takesKeyboard) keyCatcher.forceActiveFocus()
+      })
 
-    Column {
-      id: stack
-      width: root.toastWidth
-      height: childrenRect.height
-      spacing: Theme.radius / 2
+      visible: showingNotifications && Notifier.toastModel.count > 0
+      color: "transparent"
 
-      Repeater {
-        model: Notifier.toastModel
+      WlrLayershell.namespace: "mercury-notifications"
+      WlrLayershell.layer: WlrLayer.Overlay
+      WlrLayershell.keyboardFocus: takesKeyboard ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+      exclusionMode: ExclusionMode.Ignore
 
-        delegate: Card {
-          id: card
-          width: root.toastWidth
-          height: content.height + 2 * root.pad / 2
+      // Constant width and full height, so the buffer is allocated once.
+      anchors.top: true
+      anchors.bottom: true
+      anchors.right: true
+      implicitWidth: clipper.width + UiStyle.space(10)
 
-          readonly property string key: model.key
-          readonly property color accent: model.critical ? Theme.urgent : Theme.accent
-          readonly property var actionList: {
-            try {
-              return JSON.parse(model.actions)
-            } catch (e) {
-              return []
-            }
-          }
+      // Only the deck takes the pointer; the rest is see-through to the desktop.
+      mask: Region { item: surface.showingNotifications ? deck : null }
 
-          // Clicking anywhere on the toast runs its default action.
+      Item {
+        id: keyCatcher
+        anchors.fill: parent
+        focus: surface.takesKeyboard
+        Keys.onPressed: function(event) {
+          event.accepted = Notifier.keyboardPressed(event.key, event.text)
+        }
+      }
+
+      Item {
+        id: clipper
+        visible: surface.showingNotifications
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.topMargin: surface.deckMargins.top
+        // Room for the arrival's scale animation, and the gap from the edge.
+        readonly property int motionInset: UiStyle.gapSm
+        width: surface.maxCardWidth + motionInset + surface.deckMargins.right
+        height: deck.y + deck.height + motionInset
+        clip: true
+
+        Item {
+          id: deck
+          anchors.right: parent.right
+          anchors.rightMargin: surface.deckMargins.right
+          width: Notifier.layout.width
+          height: Notifier.deckHeight
+
+          // One hover region over the whole deck, so crossing between cards does not
+          // flicker it shut. It takes no buttons; clicks reach the cards.
           MouseArea {
-            id: hover
+            id: hoverArea
+            z: 5000
             anchors.fill: parent
+            anchors.margins: -UiStyle.space(4)
             hoverEnabled: true
-            onClicked: Notifier.activate(card.key)
-          }
+            acceptedButtons: Qt.NoButton
+            propagateComposedEvents: true
+            cursorShape: containsMouse && !Notifier.keyboardMode && Notifier.hoverKey !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
 
-          // Sticky (critical) toasts never time out. Hovering pauses the timer.
-          Timer {
-            interval: model.duration
-            running: model.duration > 0 && !hover.containsMouse
-            onTriggered: Notifier.dismiss(card.key, "expired")
-          }
-
-          Rectangle {
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: Theme.radius / 2
-            color: card.accent
-          }
-
-          Row {
-            id: content
-            x: root.pad / 2 + Theme.radius / 2
-            y: root.pad / 2
-            width: card.width - x - root.pad / 2
-            spacing: root.pad / 2
-
-            Image {
-              id: picture
-              width: Theme.barHeight
-              height: Theme.barHeight
-              visible: source !== ""
-              source: model.image !== "" ? model.image : model.icon
-              fillMode: Image.PreserveAspectFit
-              asynchronous: true
+            // The cards cannot see hover under this region, so they are told.
+            function hoverAt(x, y) {
+              Notifier.hoverX = x
+              Notifier.hoverY = y
+              var places = Notifier.placements
+              var found = ""
+              for (let key in places) {
+                let pl = places[key]
+                if (pl.hidden || pl.leaving) continue
+                let h = pl.height || Notifier.defaultCardHeight
+                let w = pl.width || Notifier.notificationWidth
+                let left = deck.width - w
+                if (x >= left && x <= deck.width && y >= pl.y && y <= pl.y + h) {
+                  found = key
+                  break
+                }
+              }
+              Notifier.hoverKey = found
             }
 
-            Column {
-              width: content.width - (picture.visible ? picture.width + content.spacing : 0) - close.width - content.spacing
-              spacing: Theme.radius / 4
-
-              Text {
-                width: parent.width
-                text: model.app
-                visible: text !== ""
-                color: Theme.muted
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSize - 2
-                elide: Text.ElideRight
-              }
-
-              Text {
-                width: parent.width
-                text: model.summary
-                color: Theme.foreground
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSize
-                font.bold: true
-                wrapMode: Text.Wrap
-              }
-
-              Text {
-                width: parent.width
-                visible: model.rich !== ""
-                text: model.rich
-                textFormat: Text.StyledText
-                color: Theme.foreground
-                linkColor: card.accent
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSize
-                wrapMode: Text.Wrap
-                maximumLineCount: 6
-                elide: Text.ElideRight
-                onLinkActivated: (link) => Notifier.openLink(link)
-              }
-
-              Row {
-                spacing: Theme.radius / 2
-                visible: card.actionList.length > 0
-
-                Repeater {
-                  model: card.actionList
-
-                  delegate: Rectangle {
-                    required property var modelData
-                    width: label.implicitWidth + Theme.radius * 2
-                    height: label.implicitHeight + Theme.radius
-                    radius: Theme.radius / 2
-                    color: buttonArea.containsMouse ? Theme.overlay : Theme.surface
-
-                    Text {
-                      id: label
-                      anchors.centerIn: parent
-                      text: modelData.text
-                      color: Theme.foreground
-                      font.family: Theme.fontFamily
-                      font.pixelSize: Theme.fontSize - 1
-                    }
-
-                    MouseArea {
-                      id: buttonArea
-                      anchors.fill: parent
-                      hoverEnabled: true
-                      onClicked: Notifier.invokeAction(card.key, modelData.id)
-                    }
-                  }
-                }
+            // Cards move under a still pointer after a dismissal: hit-test again once
+            // settled, or a second click would land on a stale card.
+            Connections {
+              target: Notifier
+              function onSettled() {
+                Qt.callLater(function() {
+                  if (hoverArea.containsMouse) hoverArea.hoverAt(hoverArea.mouseX, hoverArea.mouseY)
+                })
               }
             }
 
-            Rectangle {
-              id: close
-              width: Theme.barHeight * 0.75
-              height: width
-              radius: width / 2
-              color: closeArea.containsMouse ? Theme.overlay : "transparent"
+            onContainsMouseChanged: {
+              Notifier.pointerIn = containsMouse
+              if (containsMouse) {
+                Notifier.pointerEntered(undefined)
+                hoverAt(mouseX, mouseY)
+              } else {
+                Notifier.hoverKey = ""
+                Notifier.pointerLeft()
+              }
+            }
 
-              Icon {
-                anchors.centerIn: parent
-                glyph: ""
-                font.pixelSize: Theme.fontSize - 2
-                color: Theme.muted
+            onPositionChanged: function(mouse) {
+              hoverAt(mouse.x, mouse.y)
+              // Which deck you are over decides which opens.
+              var decks = Notifier.layout.decks
+              for (let i = 0; i < decks.length; i++) {
+                let first = decks[i].rows[0]
+                let place = Notifier.layout.placements[first.key]
+                if (!place) continue
+                let top = place.y
+                let bottom = top + (Notifier.heights[first.key] || Notifier.defaultCardHeight)
+                let left = deck.width - (place.width || Notifier.notificationWidth)
+                let slack = UiStyle.space(6)
+                if (mouse.x >= left - slack && mouse.y >= top - slack && mouse.y <= bottom + slack) {
+                  // Opening another deck would hide the keyboard's card.
+                  if (Notifier.keyboardMode && decks[i].key !== Notifier.openDeck) Notifier.stopKeyboard()
+                  Notifier.pointerEntered(decks[i].key)
+                  return
+                }
+              }
+            }
+          }
+
+          Repeater {
+            model: Notifier.toastModel
+
+            NotificationToast {
+              id: toastCard
+
+              required property var model
+              readonly property string key: String(model.key)
+
+              row: model
+              scene: Notifier
+              x: deck.width - width
+              baseWidth: Notifier.notificationWidth
+              maxWidth: surface.maxCardWidth
+              place: Notifier.placements[key] || ({ y: 0, scale: 1, opacity: 0, z: 1, front: false, hidden: true })
+              hovered: Notifier.keyboardMode ? Notifier.keyboardKey === key : Notifier.hoverKey === key
+              selected: Notifier.keyboardMode && Notifier.keyboardKey === key
+              actions: Notifier.actionsOf(key, Notifier.refsRevision)
+              hoverX: Notifier.hoverX
+              hoverY: Notifier.hoverY
+              now: Notifier.nowTick
+              expanded: Notifier.expanded && Notifier.openDeck === Notifier.groupKeyFor(model)
+              // Hover opens the body only when there is nothing else to open.
+              sole: Notifier.toastModel.count === 1
+              // Hovering (an open deck) pauses every timer.
+              paused: Notifier.expanded
+
+              drawnWidth: Notifier.at(key, "width") || targetWidth
+              drawnHeight: Notifier.at(key, "height")
+              // A hidden output's measurements must not overwrite the visible deck's.
+              onTargetWidthChanged: if (surface.showingNotifications) Notifier.noteSize(key, targetWidth, targetHeight)
+              onTargetHeightChanged: if (surface.showingNotifications) Notifier.noteSize(key, targetWidth, targetHeight)
+              Component.onCompleted: if (surface.showingNotifications) Notifier.noteSize(key, targetWidth, targetHeight)
+
+              // Report this output's clamped size again when the deck moves here.
+              Connections {
+                target: surface
+                function onShowingNotificationsChanged() {
+                  if (surface.showingNotifications)
+                    Notifier.noteSize(toastCard.key, toastCard.targetWidth, toastCard.targetHeight)
+                }
               }
 
-              MouseArea {
-                id: closeArea
-                anchors.fill: parent
-                hoverEnabled: true
-                onClicked: {
-                  Notifier.markRead(card.key)
-                  Notifier.dismiss(card.key)
-                }
+              // A click is the mouse taking over: it ends keyboard mode.
+              onActionInvoked: function(identifier) {
+                Notifier.stopKeyboard()
+                Notifier.invokeAction(key, identifier)
+              }
+              onExecInvoked: function(index) {
+                Notifier.stopKeyboard()
+                Notifier.runExecAction(key, index)
+              }
+              onCodeCopied: function(code) {
+                Notifier.stopKeyboard()
+                Notifier.copyCode(code, key)
+              }
+              onLinkOpened: Notifier.stopKeyboard()
+              onExpired: Notifier.closeToast(key, "expired")
+              onActivated: {
+                Notifier.stopKeyboard()
+                Notifier.activate(key)
+              }
+              onDismissed: {
+                Notifier.stopKeyboard()
+                Notifier.closeToast(key, "dismissed")
               }
             }
           }
@@ -218,4 +230,7 @@ Item {
       }
     }
   }
+
+  // The history view: one per session, on the focused monitor while it is open.
+  NotificationHistory {}
 }

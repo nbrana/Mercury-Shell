@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Mirror the laptop's built-in display onto an external one with wl-mirror (fullscreen on the
+# external output). Port of omarchy-hyprland-monitor-internal-mirror.
+#   on       start mirroring (the first external output, or the one named with --to)
+#   off      stop it
+#   toggle   switch
+#   status   exit 0 while mirroring (read-only)
+# Usage: mercury-launch-mirror [--dry-run] on [--to OUTPUT] | off | toggle | status
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-launch-mirror [--dry-run] on [--to OUTPUT] | off | toggle | status" >&2
+  exit 2
+}
+
+dry_run=false
+if [[ ${1:-} == --dry-run ]]; then dry_run=true; shift; fi
+(($# >= 1)) || usage
+action=$1
+shift
+target=""
+if [[ ${1:-} == --to ]]; then
+  [[ -n ${2:-} ]] || usage
+  target=$2
+  shift 2
+fi
+(($# == 0)) || usage
+
+mirroring() {
+  pgrep -u "$(id -u)" -x wl-mirror >/dev/null 2>&1
+}
+
+# The built-in panel: eDP/LVDS/DSI connectors.
+internal_output() {
+  niri msg -j outputs 2>/dev/null | jq -r 'keys[]' | grep -E '^(eDP|LVDS|DSI)' | head -n 1
+}
+
+start() {
+  command -v wl-mirror >/dev/null 2>&1 || { echo "wl-mirror is not installed: mercury-pkg-add wl-mirror" >&2; exit 1; }
+  local internal external
+  internal=$(internal_output || true)
+  [[ -n $internal ]] || { echo "No built-in display found" >&2; exit 1; }
+  if [[ -n $target ]]; then
+    external=$target
+  else
+    external=$(niri msg -j outputs 2>/dev/null | jq -r --arg i "$internal" 'to_entries[] | select(.key != $i and .value.current_mode != null) | .key' | head -n 1)
+  fi
+  [[ -n $external ]] || { echo "No external display is connected" >&2; exit 1; }
+  if $dry_run; then
+    echo "would run: wl-mirror --fullscreen-output $external $internal"
+    return 0
+  fi
+  setsid -f wl-mirror --fullscreen-output "$external" "$internal" >/dev/null 2>&1 </dev/null
+}
+
+stop() {
+  if $dry_run; then
+    echo "would stop wl-mirror"
+    return 0
+  fi
+  pkill -u "$(id -u)" -x wl-mirror || true
+}
+
+case $action in
+  on) mirroring || start ;;
+  off) stop ;;
+  toggle) if mirroring; then stop; else start; fi ;;
+  status) mirroring ;;
+  *) usage ;;
+esac

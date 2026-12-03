@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Join a hidden Wi-Fi network with NetworkManager (the panel's "Hidden network" row). Visible
+# networks are joined natively by the shell. The password is read from stdin, never argv. A
+# profile this command created is removed again when the first connect fails, so a mistyped
+# password leaves nothing behind.
+#
+# Usage: mercury-network-wifi hidden [--dry-run] [--interface <dev>] [--security wpa|open]
+#                                     [--password-stdin] [--] <ssid>
+# Exit 0 connected; 1 failed (reason on stderr: "Wrong password", "Network not found", ...);
+# 2 bad arguments.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-network-wifi hidden [--dry-run] [--interface <dev>] [--security wpa|open] [--password-stdin] [--] <ssid>" >&2
+  exit 2
+}
+
+(( $# >= 1 )) || usage
+[[ $1 == hidden ]] || usage
+shift
+
+dry_run=false interface="" security="" password_stdin=false ssid=""
+while (( $# > 0 )); do
+  case "$1" in
+    --dry-run) dry_run=true; shift ;;
+    --interface) (( $# >= 2 )) || usage; interface=$2; shift 2 ;;
+    --security) (( $# >= 2 )) || usage; security=$2; shift 2 ;;
+    --password-stdin) password_stdin=true; shift ;;
+    --) shift; (( $# == 1 )) || usage; ssid=$1; shift ;;
+    -*) usage ;;
+    *) [[ -z $ssid ]] || usage; ssid=$1; shift ;;
+  esac
+done
+[[ -n $ssid ]] || usage
+(( ${#ssid} <= 32 )) || { echo "An SSID is at most 32 bytes" >&2; exit 2; }
+case "$security" in "" | wpa | open) ;; *) usage ;; esac
+
+command -v nmcli >/dev/null 2>&1 || { echo "nmcli is missing: install networkmanager" >&2; exit 1; }
+
+password=""
+if [[ $password_stdin == true ]]; then
+  IFS= read -r password || true
+fi
+[[ -n $security ]] || { [[ -n $password ]] && security=wpa || security=open; }
+if [[ $security == wpa ]] && (( ${#password} < 8 || ${#password} > 63 )); then
+  echo "A WPA password is 8 to 63 characters" >&2
+  exit 1
+fi
+
+if [[ -z $interface ]]; then
+  interface=$(LC_ALL=C nmcli -t -f DEVICE,TYPE device status 2>/dev/null | awk -F: '$2 == "wifi" { print $1; exit }')
+fi
+[[ -n $interface ]] || { echo "No Wi-Fi device" >&2; exit 1; }
+
+# Reuse a saved profile for this SSID if there is one.
+uuid=""
+while IFS=: read -r id type; do
+  [[ $type == 802-11-wireless ]] || continue
+  if [[ $(LC_ALL=C nmcli -e no -g 802-11-wireless.ssid connection show "$id" 2>/dev/null) == "$ssid" ]]; then
+    uuid=$id
+    break
+  fi
+done < <(LC_ALL=C nmcli -t -f UUID,TYPE connection show 2>/dev/null)
+
+if [[ $dry_run == true ]]; then
+  if [[ -z $uuid ]]; then
+    echo "would run: nmcli connection add type wifi ifname $interface con-name '$ssid' ssid '$ssid' 802-11-wireless.hidden yes${security/wpa/ wifi-sec.key-mgmt wpa-psk}"
+  fi
+  echo "would run: nmcli --wait 30 connection up ${uuid:-<new>} ifname $interface passwd-file <stdin>"
+  exit 0
+fi
+
+created=false
+if [[ -z $uuid ]]; then
+  add=(nmcli -t connection add type wifi ifname "$interface" con-name "$ssid" ssid "$ssid" 802-11-wireless.hidden yes)
+  [[ $security == wpa ]] && add+=(wifi-sec.key-mgmt wpa-psk wifi-sec.psk-flags 0)
+  out=$("${add[@]}" 2>&1) || { echo "${out:-Could not save the network}" >&2; exit 1; }
+  uuid=$(grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' <<<"$out" | head -n 1)
+  [[ -n $uuid ]] || { echo "Could not save the network" >&2; exit 1; }
+  created=true
+else
+  nmcli connection modify "$uuid" 802-11-wireless.hidden yes >/dev/null 2>&1 || true
+fi
+
+up=(nmcli --wait 30 connection up uuid "$uuid" ifname "$interface")
+status=0
+if [[ $security == wpa ]]; then
+  # nmcli answers NetworkManager's secret request from this file; NM keeps the secret in the
+  # profile as it does for any password dialog.
+  err=$("${up[@]}" passwd-file /dev/fd/3 3<<<"802-11-wireless-security.psk:$password" 2>&1 >/dev/null) || status=$?
+else
+  err=$("${up[@]}" 2>&1 >/dev/null) || status=$?
+fi
+
+if (( status != 0 )); then
+  [[ $created == true ]] && nmcli connection delete uuid "$uuid" >/dev/null 2>&1 || true
+  if grep -qiE 'secrets were required|802-1x supplicant|auth' <<<"$err"; then
+    echo "Wrong password" >&2
+  elif grep -qiE 'no network with ssid|not found|could not be found' <<<"$err"; then
+    echo "Network not found" >&2
+  elif grep -qiE 'timeout|timed out' <<<"$err"; then
+    echo "Timed out connecting" >&2
+  else
+    echo "${err:-Could not connect}" | tail -n 1 >&2
+  fi
+  exit 1
+fi
+echo "Connected to $ssid"

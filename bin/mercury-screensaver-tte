@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# The terminal-effect screensaver, run inside a fullscreen terminal by
+# mercury-screensaver-launch. Draws a text logo through a random terminaltexteffects
+# (`tte`) effect, again and again, until a key is pressed. Port of Omarchy's screensaver.
+# The logo is ~/.config/mercury/branding/screensaver.txt when it exists (any ASCII art),
+# otherwise a built-in MERCURY banner. MERCURY_SCREENSAVER_TEXT overrides the path.
+# Usage: mercury-screensaver-tte [--once]   (--once plays one effect and exits, for testing)
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-screensaver-tte [--once]" >&2
+  exit 2
+}
+
+once=0
+case "${1:-}" in
+  "") ;;
+  --once) once=1 ;;
+  *) usage ;;
+esac
+(($# <= 1)) || usage
+
+if ! command -v tte >/dev/null 2>&1; then
+  echo "The terminal screensaver needs tte, from the AUR package python-terminaltexteffects" >&2
+  sleep 5
+  exit 1
+fi
+
+text_file=${MERCURY_SCREENSAVER_TEXT:-$HOME/.config/mercury/branding/screensaver.txt}
+tmp_logo=""
+cleanup() {
+  [[ -n $tmp_logo ]] && rm -f -- "$tmp_logo"
+  tput cnorm 2>/dev/null || true
+  [[ -n ${loop_pid:-} ]] && kill "$loop_pid" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+if [[ ! -s $text_file ]]; then
+  tmp_logo=$(mktemp)
+  cat >"$tmp_logo" <<'LOGO'
+ __  __  _____  ____    ____  _   _  ____   __   __
+|  \/  || ____||  _ \  / ___|| | | ||  _ \  \ \ / /
+| |\/| ||  _|  | |_) || |    | | | || |_) |  \ V /
+| |  | || |___ |  _ < | |___ | |_| ||  _ <    | |
+|_|  |_||_____||_| \_\ \____| \___/ |_| \_\   |_|
+LOGO
+  text_file=$tmp_logo
+fi
+
+effects=(beams binarypath blackhole bouncyballs bubbles burn colorshift crumble decrypt
+  errorcorrect expand fireworks highlight laseretch matrix middleout orbittingvolley overflow
+  pour print rain randomsequence rings scattered slice slide spotlights spray swarm sweep
+  synthgrid unstable vhstape waves wipe)
+
+# Newer tte centres the text on a canvas the size of the terminal. Older releases lack
+# those options; after a quick failure the plain form is used.
+canvas=(--canvas-width 0 --canvas-height 0 --anchor-canvas c --anchor-text c)
+
+play() {
+  local effect=${effects[RANDOM % ${#effects[@]}]} started=$SECONDS
+  clear
+  if ! tte -i "$text_file" --frame-rate 60 "${canvas[@]}" "$effect" 2>/dev/null; then
+    if ((SECONDS - started < 2 && ${#canvas[@]} > 0)); then
+      canvas=()
+      tte -i "$text_file" --frame-rate 60 "$effect" 2>/dev/null || sleep 1
+    else
+      sleep 1
+    fi
+  fi
+}
+
+tput civis 2>/dev/null || true
+if ((once)); then
+  play
+  exit 0
+fi
+
+(
+  while true; do
+    play
+    sleep 2
+  done
+) &
+loop_pid=$!
+
+# Any key ends it. The idle service also closes the window when the pointer moves.
+read -rsn1 || true

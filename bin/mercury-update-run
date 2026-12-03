@@ -1,58 +1,47 @@
 #!/usr/bin/env bash
-# Update the system: rollback snapshot, pacman -Syu, reboot check, then restart the Mercury shell.
-# Port of the core of omarchy-update. Not ported: migrations, hooks, mise, AUR builds, firmware and
-# the Omarchy package channels. Those stay with Omarchy's own update on an Omarchy install.
-# Usage: mercury-update-run [--dry-run] [--yes] [--no-snapshot] [--bypass-omarchy-guard]
+# Update the system: a rollback snapshot (snapper), then the repositories with pacman -Syu, or
+# with yay -Syu when yay is installed (so AUR packages update too), a reboot check for a new
+# kernel, a firmware check when fwupdmgr is installed (the install itself stays in Update > Firmware),
+# then a restart of the Mercury shell.
+# Native replacement for omarchy-update: no Omarchy migrations, hooks or channels.
+# Usage: mercury-update-run [--dry-run] [--yes] [--no-snapshot]
+# Exit: 0 finished (or planned), 1 failed or cancelled, 2 usage.
 set -euo pipefail
 
 usage() {
-  echo "Usage: mercury-update-run [--dry-run] [--yes] [--no-snapshot] [--bypass-omarchy-guard]" >&2
+  echo "Usage: mercury-update-run [--dry-run] [--yes] [--no-snapshot]" >&2
   exit 2
 }
-
-# Omarchy's libalpm hook refuses a full upgrade that does not come from omarchy update, which also
-# runs Omarchy's migrations. Mercury skips those, so it only upgrades past the guard when asked to.
-guard_hook=/usr/share/libalpm/hooks/00-omarchy-update-guard.hook
 
 dry_run=0
 assume_yes=0
 take_snapshot=1
-bypass_guard=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry_run=1 ;;
     --yes) assume_yes=1 ;;
     --no-snapshot) take_snapshot=0 ;;
-    --bypass-omarchy-guard) bypass_guard=1 ;;
     *) usage ;;
   esac
 done
 
-guard_present=0
-if [[ -e $guard_hook ]]; then
-  guard_present=1
-fi
-
-if (( guard_present && ! bypass_guard )); then
-  echo "Omarchy's update guard is installed and blocks a direct system upgrade." >&2
-  echo "Use omarchy update (it also runs Omarchy's migrations), or pass --bypass-omarchy-guard" >&2
-  echo "to upgrade with pacman and skip the migrations." >&2
-  exit 1
-fi
+helper=pacman
+command -v yay >/dev/null 2>&1 && helper=yay
 
 echo "Plan:"
 if (( take_snapshot )); then
-  echo "  1. Rollback snapshot: omarchy-snapshot create"
+  echo "  1. Rollback snapshot: mercury-snapshot-create (snapper)"
 else
   echo "  1. Rollback snapshot: skipped (--no-snapshot)"
 fi
-if (( bypass_guard )); then
-  echo "  2. Upgrade packages: sudo env OMARCHY_ALLOW_DIRECT_PACMAN=1 pacman -Syu (guard bypassed; no migrations)"
+if [[ $helper == yay ]]; then
+  echo "  2. Upgrade everything: yay -Syu (repositories and AUR)"
 else
-  echo "  2. Upgrade packages: sudo pacman -Syu (AUR packages are not updated)"
+  echo "  2. Upgrade repository packages: sudo pacman -Syu (yay is not installed, so AUR packages stay as they are)"
 fi
-echo "  3. Check whether a reboot is needed (kernel replaced)"
-echo "  4. Restart the shell: qs kill -c mercury; qs -c mercury"
+echo "  3. Firmware check: mercury-update-firmware check (only when fwupdmgr is installed)"
+echo "  4. Check whether a reboot is needed (kernel replaced)"
+echo "  5. Bring Mercury's migrations up to date (mercury-migrate), then restart the shell"
 
 if (( dry_run )); then
   echo "Dry run: nothing changed."
@@ -69,32 +58,39 @@ if (( ! assume_yes )); then
 fi
 
 if (( take_snapshot )); then
-  if ! command -v omarchy-snapshot >/dev/null 2>&1; then
-    echo "No snapshot tool (omarchy-snapshot). Not updating without a rollback point." >&2
-    echo "Set up snapper, or pass --no-snapshot to update anyway." >&2
+  if ! command -v snapper >/dev/null 2>&1; then
+    echo "snapper is missing, so there is no rollback point. Not updating." >&2
+    echo "Install it (mercury-pkg-add snapper), or pass --no-snapshot to update anyway." >&2
     exit 1
   fi
-  if ! omarchy-snapshot create; then
+  if ! mercury-snapshot-create "pre-update"; then
     echo "Snapshot failed. Not updating. Fix snapper, or pass --no-snapshot to update anyway." >&2
     exit 1
   fi
 fi
 
-if (( bypass_guard )); then
-  sudo env OMARCHY_ALLOW_DIRECT_PACMAN=1 pacman -Syu
+if [[ $helper == yay ]]; then
+  yay -Syu
 else
   sudo pacman -Syu
+fi
+
+if command -v fwupdmgr >/dev/null 2>&1; then
+  # Only lists what is available. Applying firmware is Update > Firmware (it needs sudo).
+  mercury-update-firmware check || echo "Firmware check failed. Run Update > Firmware later." >&2
 fi
 
 if [[ ! -d /usr/lib/modules/$(uname -r) ]]; then
   echo "A new kernel was installed. Reboot to use it: systemctl reboot"
 fi
 
+# Files Mercury does not own, brought up to date for this version (bin/mercury-migrate).
+mercury-migrate || echo "A migration failed. Run mercury-migrate again later." >&2
+
 if command -v qs >/dev/null 2>&1; then
-  # Updates replace the shell's QML, so a stale process could keep old code. Restart it detached,
-  # so it outlives this terminal. A missing instance is fine.
-  qs kill -c mercury >/dev/null 2>&1 || true
-  setsid -f qs -c mercury >/dev/null 2>&1 </dev/null || echo "Could not restart the shell: run qs -c mercury" >&2
+  # Updates replace the shell's QML, so a stale process could keep old code. Restart it under
+  # the restart cover, detached, so it outlives this terminal. A missing instance is fine.
+  mercury-update-restart shell || echo "Could not restart the shell: run qs -c mercury" >&2
 fi
 
 echo "Update finished."

@@ -1,0 +1,7 @@
+#%PAM-1.0
+# Fingerprint unlock for Mercury's lock screen (shell/Overlays/Lock.qml). Installed to
+# /etc/pam.d/mercury-lock-fingerprint by `mercury-lock-pam install`, and only when fprintd
+# is installed and a finger is enrolled. The lock runs this stack beside the password one
+# (pam/mercury-lock); whichever succeeds first unlocks.
+auth       required                    pam_fprintd.so
+account    include                     system-local-login

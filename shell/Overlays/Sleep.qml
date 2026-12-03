@@ -4,11 +4,14 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Ui
 
 // Lock before sleep. logind waits for a "delay" inhibitor before it suspends or hibernates,
 // and lid close is one of those sleeps. This keeps such an inhibitor, locks the session
 // when logind announces sleep, and drops the inhibitor once the lock is up, so the machine
-// sleeps locked. On resume it takes the inhibitor again.
+// sleeps locked (the lock counts as up once the compositor confirms it: Lock.secure). On
+// resume it takes the inhibitor again and tells the lock (noteResume), which then keeps the
+// displays on for a moment and restarts the fingerprint reader.
 //
 // logind stops waiting after InhibitDelayMaxSec (5 s by default, 15 s on this machine), so
 // the lock must engage within that. lockWaitMs gives up sooner and lets the sleep go ahead.
@@ -30,14 +33,17 @@ Scope {
 
   // Called with true when sleep is about to start, false on resume.
   function onPrepareForSleep(goingToSleep) {
+    // Clocks counted down through the sleep: read the time again.
+    if (!goingToSleep) WallClockSync.resync()
     if (!root.enabled) return
     if (goingToSleep) {
       root.sleeping = true
+      if (root.lock) root.lock.noteSleep()
       const result = root.lock ? root.lock.lock() : "no-lock"
       if (result !== "ok") {
         Util.run(["notify-send", "Mercury Shell", "Sleeping without a lock screen (" + result + ")"])
         root.release()
-      } else if (root.lock.locked) {
+      } else if (root.lock.secure) {
         root.release()
       } else {
         waitForLock.restart()
@@ -46,6 +52,7 @@ Scope {
       root.sleeping = false
       waitForLock.stop()
       inhibitor.running = root.enabled
+      if (root.lock && root.lock.locked) root.lock.noteResume()
     }
   }
 
@@ -60,8 +67,8 @@ Scope {
   Connections {
     target: root.lock
 
-    function onLockedChanged() {
-      if (root.sleeping && root.lock.locked) root.release()
+    function onSecureChanged() {
+      if (root.sleeping && root.lock.secure) root.release()
     }
   }
 

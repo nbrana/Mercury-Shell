@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+
+# Reads and edits the shell's user settings, ~/.config/mercury/shell.json, with jq.
+# Writes are atomic (temp file in the same directory, then mv) and serialised with
+# flock, so a slider that saves on every step cannot interleave two writes. The shell
+# watches the file and reloads it (shell/Commons/Config.qml calls this for Config.set).
+#
+#   mercury-config get [-r] <dotted.path>          print the value as JSON (-r: raw strings);
+#                                                  exits 1 when the path is not set
+#   mercury-config set [--dry-run] <dotted.path> <json-value>
+#   mercury-config unset [--dry-run] <dotted.path>
+#
+# Paths are dot-separated keys ("bar.position"). A purely numeric segment indexes an
+# array when the node it walks into is an array ("bar.layout.left.0"). The value of
+# `set` must be valid JSON: quote strings ('"top"'), numbers and booleans go bare.
+# --dry-run prints the resulting file instead of writing it.
+# MERCURY_SHELL_JSON overrides the file path (for tests).
+set -euo pipefail
+
+FILE="${MERCURY_SHELL_JSON:-$HOME/.config/mercury/shell.json}"
+
+usage() {
+  cat >&2 <<'EOF'
+Usage: mercury-config get [-r] <dotted.path>
+       mercury-config set [--dry-run] <dotted.path> <json-value>
+       mercury-config unset [--dry-run] <dotted.path>
+EOF
+  exit 2
+}
+
+die() {
+  echo "mercury-config: $*" >&2
+  exit 1
+}
+
+command -v jq >/dev/null 2>&1 || die "jq is not installed (pacman -S jq)"
+
+# jq program prefix: turns $p (a dotted string) into a path array against the input.
+PATH_DEF='
+  def mpath($s):
+    . as $doc
+    | reduce ($s | split("."))[] as $k ([];
+        . as $acc
+        | ($doc | try getpath($acc) catch null) as $node
+        | if ($node | type) == "array" and ($k | test("^[0-9]+$"))
+          then $acc + [$k | tonumber]
+          else $acc + [$k] end);
+'
+
+valid_path() {
+  local p=$1
+  [[ -n $p ]] || return 1
+  [[ $p != .* && $p != *. && $p != *..* ]] || return 1
+  return 0
+}
+
+# Current contents, or {} when the file is missing or empty. A file that is not a JSON
+# object is an error: rewriting it would lose the user's settings.
+read_current() {
+  if [[ -s $FILE ]]; then
+    jq -e 'if type == "object" then . else error("not a JSON object") end' "$FILE" 2>/dev/null \
+      || die "$FILE is not a JSON object; fix or remove it first"
+  else
+    echo '{}'
+  fi
+}
+
+write_atomic() {
+  local content=$1 target dir tmp
+  # Write through a symlink (dotfile managers) rather than replacing it.
+  target=$(readlink -f -- "$FILE" 2>/dev/null || echo "$FILE")
+  dir=$(dirname -- "$target")
+  mkdir -p -- "$dir"
+  tmp=$(mktemp "$dir/.shell.json.XXXXXX")
+  trap 'rm -f -- "$tmp"' EXIT
+  printf '%s\n' "$content" >"$tmp"
+  if [[ -e $target ]]; then
+    chmod --reference="$target" "$tmp" 2>/dev/null || true
+  else
+    chmod "$(printf '%o' $(( 0666 & ~$(umask) )))" "$tmp"
+  fi
+  mv -f -- "$tmp" "$target"
+  trap - EXIT
+}
+
+# Runs "$@" (a function name and arguments) while holding the lock file.
+with_lock() {
+  local lockdir lock
+  lockdir="${XDG_RUNTIME_DIR:-/tmp}"
+  lock="$lockdir/mercury-config.lock"
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$lock"
+    flock -w 5 9 || die "timed out waiting for $lock"
+  fi
+  "$@"
+}
+
+cmd_get() {
+  local raw=0
+  if [[ ${1:-} == "-r" ]]; then
+    raw=1
+    shift
+  fi
+  (( $# == 1 )) || usage
+  valid_path "$1" || die "bad path: $1"
+  local current
+  current=$(read_current)
+  local flags=()
+  (( raw )) && flags+=(-r)
+  jq "${flags[@]}" --arg p "$1" "$PATH_DEF"'
+    mpath($p) as $path
+    | if (try getpath($path) catch null) == null then error("unset") else getpath($path) end
+  ' <<<"$current" 2>/dev/null || exit 1
+}
+
+do_set() {
+  local dry=$1 path=$2 value=$3 current next
+  current=$(read_current)
+  next=$(jq --arg p "$path" --argjson v "$value" "$PATH_DEF"'setpath(mpath($p); $v)' <<<"$current") \
+    || die "cannot set $path (a parent is not an object?)"
+  if (( dry )); then
+    printf '%s\n' "$next"
+  else
+    write_atomic "$next"
+  fi
+}
+
+do_unset() {
+  local dry=$1 path=$2 current next
+  current=$(read_current)
+  next=$(jq --arg p "$path" "$PATH_DEF"'
+    mpath($p) as $path
+    | if (try getpath($path) catch null) == null then . else delpaths([$path]) end
+  ' <<<"$current") || die "cannot unset $path"
+  if (( dry )); then
+    printf '%s\n' "$next"
+  else
+    write_atomic "$next"
+  fi
+}
+
+cmd_set() {
+  local dry=0
+  if [[ ${1:-} == "--dry-run" ]]; then
+    dry=1
+    shift
+  fi
+  (( $# == 2 )) || usage
+  valid_path "$1" || die "bad path: $1"
+  jq empty >/dev/null 2>&1 <<<"$2" || die "not valid JSON: $2 (quote strings, e.g. '\"top\"')"
+  # One value only: "1 2" parses as two documents.
+  [[ $(jq -c -s 'length' <<<"$2") == "1" ]] || die "expected one JSON value: $2"
+  local value
+  value=$(jq -c . <<<"$2")
+  with_lock do_set "$dry" "$1" "$value"
+}
+
+cmd_unset() {
+  local dry=0
+  if [[ ${1:-} == "--dry-run" ]]; then
+    dry=1
+    shift
+  fi
+  (( $# == 1 )) || usage
+  valid_path "$1" || die "bad path: $1"
+  with_lock do_unset "$dry" "$1"
+}
+
+(( $# >= 1 )) || usage
+sub=$1
+shift
+case $sub in
+  get) cmd_get "$@" ;;
+  set) cmd_set "$@" ;;
+  unset) cmd_unset "$@" ;;
+  -h | --help) usage ;;
+  *) usage ;;
+esac

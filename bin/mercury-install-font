@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Install a Nerd Font package (official repositories first, AUR as the fallback through
+# mercury-pkg-aur-add) and make it the terminal and UI font with mercury-font-set.
+#   mercury-install-font [--dry-run] <package> <family> [display-name]
+#   mercury-install-font --list-installed    the font packages Mercury knows that are installed,
+#                                           as "display<TAB>package" lines (for the remove row)
+# Exit: 0 done, 1 failed, 2 usage.
+set -euo pipefail
+
+# Font packages Mercury offers: package, family name, display name.
+KNOWN=(
+  "ttf-cascadia-code-nerd|CaskaydiaCove Nerd Font|Cascadia Code"
+  "ttf-meslo-nerd|MesloLGL Nerd Font|Meslo"
+  "ttf-firacode-nerd|FiraCode Nerd Font|Fira Code"
+  "ttf-victor-mono-nerd|VictorMono Nerd Font|Victor Mono"
+  "ttf-bitstream-vera-mono-nerd|BitstromWera Nerd Font|Bitstream Vera"
+  "ttf-iosevka-nerd|Iosevka Nerd Font Mono|Iosevka"
+  "ttf-jetbrains-mono-nerd|JetBrainsMono Nerd Font|JetBrains Mono"
+)
+
+usage() {
+  echo "Usage: mercury-install-font [--dry-run] <package> <family> [display-name]" >&2
+  echo "       mercury-install-font --list-installed" >&2
+  exit 2
+}
+
+if [[ ${1:-} == --list-installed ]]; then
+  (( $# == 1 )) || usage
+  for entry in "${KNOWN[@]}"; do
+    IFS='|' read -r pkg _family display <<<"$entry"
+    if pacman -Q -- "$pkg" >/dev/null 2>&1; then
+      printf '%s\t%s\n' "$display" "$pkg"
+    fi
+  done
+  exit 0
+fi
+
+dry_run=0
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    -*) usage ;;
+    *) args+=("$arg") ;;
+  esac
+done
+(( ${#args[@]} >= 2 && ${#args[@]} <= 3 )) || usage
+pkg=${args[0]}
+family=${args[1]}
+display=${args[2]:-$family}
+
+if (( dry_run )); then
+  echo "would run: mercury-pkg-aur-add $pkg"
+  echo "would run: mercury-font-set \"$family\""
+  exit 0
+fi
+
+mercury-pkg-aur-add "$pkg"
+mercury-font-set "$family"
+echo "Font set to $display."

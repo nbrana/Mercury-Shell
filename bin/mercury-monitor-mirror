@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# mercury-monitor-mirror: mirror the built-in laptop display onto every external display
+# (Super+Ctrl+Alt+Delete). Port of omarchy-hyprland-monitor-internal-mirror. niri has no
+# output mirroring, so this runs one fullscreen wl-mirror window per external display; their
+# process ids are kept in $XDG_RUNTIME_DIR/mercury-monitor-mirror.pids. Needs wl-mirror.
+#   on | off | toggle | status (prints on or off)
+#   on SOURCE TARGET   mirror one named output onto another (the Display panel uses this)
+# Usage: mercury-monitor-mirror [--dry-run] on [SOURCE TARGET] | off | toggle | status
+set -euo pipefail
+
+PIDS="${XDG_RUNTIME_DIR:-/tmp}/mercury-monitor-mirror.pids"
+
+usage() {
+  echo "Usage: mercury-monitor-mirror [--dry-run] on [SOURCE TARGET] | off | toggle | status" >&2
+  exit 2
+}
+
+notify() {
+  if ((dry_run == 0)) && command -v notify-send >/dev/null 2>&1; then
+    notify-send -a Mercury -u low -i video-display "$@" 2>/dev/null || true
+  fi
+  echo "$*"
+}
+
+dry_run=0
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=1
+  shift
+fi
+
+# Live mirror process ids, one per line. Only wl-mirror processes count, so a reused pid
+# never gets killed.
+live_pids() {
+  [[ -f $PIDS ]] || return 0
+  local pid
+  while read -r pid; do
+    [[ $pid =~ ^[0-9]+$ ]] || continue
+    if [[ $(cat "/proc/$pid/comm" 2>/dev/null) == wl-mirror ]]; then echo "$pid"; fi
+  done <"$PIDS"
+}
+
+is_on() { [[ -n $(live_pids) ]]; }
+
+stop() {
+  local pids
+  pids=$(live_pids)
+  if [[ -z $pids ]]; then
+    rm -f "$PIDS"
+    echo "mirroring is off"
+    return
+  fi
+  if ((dry_run)); then
+    echo "would stop wl-mirror: $pids"
+    return
+  fi
+  # shellcheck disable=SC2086
+  kill $pids 2>/dev/null || true
+  rm -f "$PIDS"
+  notify "Mirroring off"
+}
+
+start() {
+  local source="${1:-}" target="${2:-}"
+  if ! command -v wl-mirror >/dev/null 2>&1; then
+    notify "Mirroring needs wl-mirror" "Install it with: sudo pacman -S wl-mirror"
+    exit 1
+  fi
+  for tool in niri jq; do
+    command -v "$tool" >/dev/null 2>&1 || { echo "mercury-monitor-mirror: needs $tool" >&2; exit 1; }
+  done
+  is_on && { echo "mirroring is already on"; return; }
+
+  local outputs targets=()
+  outputs=$(niri msg -j outputs)
+  if [[ -n $source ]]; then
+    targets=("$target")
+  else
+    source=$(jq -r 'keys[] | select(test("^(eDP|LVDS|DSI)-"))' <<<"$outputs" | head -n 1)
+    [[ -n $source ]] || { notify "No laptop display to mirror"; exit 1; }
+    mapfile -t targets < <(jq -r 'to_entries[] | select((.key | test("^(eDP|LVDS|DSI)-") | not) and .value.logical != null) | .key' <<<"$outputs")
+  fi
+  ((${#targets[@]})) || { notify "No external display to mirror onto"; exit 1; }
+
+  local out
+  for out in "$source" "${targets[@]}"; do
+    [[ $out =~ ^[A-Za-z0-9._-]+$ ]] || { echo "mercury-monitor-mirror: bad output name: $out" >&2; exit 2; }
+    jq -e --arg n "$out" '.[$n].logical != null' <<<"$outputs" >/dev/null || {
+      echo "mercury-monitor-mirror: $out is not connected or is off" >&2
+      exit 1
+    }
+  done
+  [[ $source != "${targets[0]}" || ${#targets[@]} -gt 1 ]] || { echo "mercury-monitor-mirror: source and target are the same" >&2; exit 2; }
+
+  if ((dry_run)); then
+    for out in "${targets[@]}"; do echo "would run: wl-mirror --fullscreen-output $out $source"; done
+    return
+  fi
+  : >"$PIDS"
+  for out in "${targets[@]}"; do
+    setsid -f wl-mirror --fullscreen-output "$out" "$source" >/dev/null 2>&1
+    sleep 0.2
+  done
+  # setsid -f forks, so find the mirrors by their arguments.
+  pgrep -x wl-mirror >"$PIDS" || true
+  notify "Mirroring $source" "onto ${targets[*]}"
+}
+
+case "${1:-}" in
+  status)
+    (($# == 1)) || usage
+    if is_on; then echo on; else echo off; fi
+    ;;
+  on)
+    (($# == 1 || $# == 3)) || usage
+    start "${2:-}" "${3:-}"
+    ;;
+  off)
+    (($# == 1)) || usage
+    stop
+    ;;
+  toggle)
+    (($# == 1)) || usage
+    if is_on; then stop; else start; fi
+    ;;
+  *) usage ;;
+esac

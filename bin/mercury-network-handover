@@ -1,0 +1,194 @@
+#!/usr/bin/env bash
+# mercury-network-handover: hand the network from iwd + systemd-networkd (what the Arch ISO
+# and some archinstall setups leave running) to NetworkManager, which the shell's network
+# panel, menu and Wi-Fi widgets use. While both run they fight over the interfaces, and the
+# panel shows Wi-Fi as disconnected even when iwd has it up.
+#   1. each Wi-Fi network iwd knows with a password (/var/lib/iwd/*.psk) or none (*.open)
+#      becomes a NetworkManager connection (a root-only keyfile in
+#      /etc/NetworkManager/system-connections, so passwords never pass on a command line);
+#      enterprise (802.1X) networks and names that cannot be carried over are listed instead
+#   2. iwd, systemd-networkd and its wait-online service are disabled; archinstall's stock
+#      /etc/systemd/network/20-{ethernet,wlan,wwan}.network move to a backup directory
+#   3. the Wi-Fi interface iwd deleted on quitting is made again (iw, or a driver rebind)
+#   4. NetworkManager restarts and connects
+# The network drops for a few seconds. Needs root: run it in a terminal (it asks through
+# sudo). --dry-run shows what it would do without reading passwords or changing anything.
+# Usage: mercury-network-handover [--dry-run]
+# Exit: 0 done, 1 failed, 2 usage.
+set -euo pipefail
+export LC_ALL=C
+
+usage() { echo "Usage: mercury-network-handover [--dry-run]" >&2; exit 2; }
+dry_run=0
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry_run=1 ;;
+  *) usage ;;
+esac
+(($# <= 1)) || usage
+
+if ! systemctl is-enabled --quiet NetworkManager.service 2>/dev/null &&
+  ! systemctl cat NetworkManager.service >/dev/null 2>&1; then
+  echo "NetworkManager is not installed: mercury-pkg-add networkmanager" >&2
+  exit 1
+fi
+
+if ((dry_run)); then
+  echo "would carry over the Wi-Fi networks in /var/lib/iwd (*.psk, *.open) to NetworkManager"
+  for unit in iwd.service systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service; do
+    state=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+    echo "would disable $unit (now: ${state:-not installed})"
+  done
+  for file in /etc/systemd/network/20-ethernet.network /etc/systemd/network/20-wlan.network /etc/systemd/network/20-wwan.network; do
+    [[ -f $file ]] && echo "would move $file to a backup directory"
+  done
+  echo "would give the Wi-Fi radio its interface back once iwd has quit (iwd deletes it)"
+  echo "would restart NetworkManager.service"
+  exit 0
+fi
+
+if ((EUID != 0)); then
+  [[ -t 0 ]] || { echo "Needs root: run mercury-network-handover in a terminal." >&2; exit 1; }
+  exec sudo -- "$(readlink -f -- "${BASH_SOURCE[0]}")"
+fi
+
+stamp=$(date +%Y%m%d-%H%M%S)
+nm_dir=/etc/NetworkManager/system-connections
+install -d -m 700 "$nm_dir"
+
+# iwd names a file after the SSID, or "=" and the SSID in hex when it has other characters.
+ssid_of() {
+  local base=$1
+  if [[ $base == =* ]]; then
+    local hex=${base#=} out="" i
+    [[ $hex =~ ^([0-9a-fA-F]{2})+$ ]] || return 1
+    for ((i = 0; i < ${#hex}; i += 2)); do
+      out+=$(printf "\\x${hex:i:2}")
+    done
+    printf '%s' "$out"
+  else
+    printf '%s' "$base"
+  fi
+}
+
+# A value a keyfile can hold as plain text: printable ASCII, no backslash or ';', no space at
+# either end. Anything else is listed for the user to add by hand.
+plain() { [[ $1 =~ ^[!-~]([\ -~]*[!-~])?$ && $1 != *\\* && $1 != *\;* ]]; }
+
+known_ssid() {
+  grep -rlsxF -- "ssid=$1" "$nm_dir" >/dev/null
+}
+
+carried=0
+skipped=()
+shopt -s nullglob
+for file in /var/lib/iwd/*.psk /var/lib/iwd/*.open /var/lib/iwd/*.8021x; do
+  name=${file##*/}
+  kind=${name##*.}
+  base=${name%.*}
+  if ! ssid=$(ssid_of "$base") || ! plain "$ssid"; then
+    skipped+=("$base (a name that needs adding by hand)")
+    continue
+  fi
+  if [[ $kind == 8021x ]]; then
+    skipped+=("$ssid (enterprise Wi-Fi: add it in the network panel)")
+    continue
+  fi
+  if known_ssid "$ssid"; then
+    echo "NetworkManager already knows $ssid"
+    continue
+  fi
+  security=""
+  if [[ $kind == psk ]]; then
+    secret=$(sed -n 's/^Passphrase=//p' "$file" | head -n 1)
+    [[ -n $secret ]] || secret=$(sed -n 's/^PreSharedKey=//p' "$file" | head -n 1)
+    if [[ -z $secret ]] || ! plain "$secret"; then
+      skipped+=("$ssid (its password needs entering again)")
+      continue
+    fi
+    security=$'\n[wifi-security]\nkey-mgmt=wpa-psk\npsk='"$secret"$'\n'
+  fi
+  uuid=$(</proc/sys/kernel/random/uuid)
+  dest="$nm_dir/mercury-iwd-$uuid.nmconnection"
+  (
+    umask 077
+    printf '[connection]\nid=%s\nuuid=%s\ntype=wifi\n\n[wifi]\nmode=infrastructure\nssid=%s\n%s\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n' \
+      "$ssid" "$uuid" "$ssid" "$security" >"$dest"
+  )
+  chown root:root "$dest"
+  chmod 600 "$dest"
+  echo "carried over $ssid"
+  carried=$((carried + 1))
+done
+unset secret security
+
+# All in one systemctl call: stopped one by one, a networkd socket still listening starts
+# networkd again the moment the service stops. Units that are not installed are left out
+# (systemctl refuses the whole call over one unknown unit).
+units=()
+for unit in iwd.service systemd-networkd.socket systemd-networkd-varlink.socket \
+  systemd-networkd-varlink-metrics.socket systemd-networkd-resolve-hook.socket \
+  systemd-networkd.service systemd-networkd-wait-online.service; do
+  systemctl cat "$unit" >/dev/null 2>&1 && units+=("$unit")
+done
+((${#units[@]})) && { systemctl disable --now "${units[@]}" >/dev/null 2>&1 || true; }
+systemctl mask systemd-networkd-wait-online.service >/dev/null 2>&1 || true
+
+# iwd deletes the Wi-Fi interface it made when it quits and nothing makes a new one, so
+# NetworkManager would find a radio with no device to manage (the bar shows no Wi-Fi).
+# Each radio left without an interface gets one back: through iw when it is installed, else
+# by rebinding the card to its driver, which makes the kernel create its default interface.
+radio_has_netdev() { compgen -G "$1/device/net/*" >/dev/null; }
+restored=0
+for phy in /sys/class/ieee80211/phy*; do
+  [[ -e $phy ]] || continue
+  radio_has_netdev "$phy" && continue
+  name=wlan0
+  n=0
+  while [[ -e /sys/class/net/$name ]]; do n=$((n + 1)); name=wlan$n; done
+  if command -v iw >/dev/null 2>&1 && iw phy "${phy##*/}" interface add "$name" type managed 2>/dev/null; then
+    echo "recreated the Wi-Fi interface $name"
+    restored=1
+    continue
+  fi
+  dev=$(readlink -f -- "$phy/device")
+  drv=$(readlink -f -- "$dev/driver" 2>/dev/null || true)
+  if [[ -n $drv && -w $drv/unbind && -w $drv/bind ]]; then
+    echo "rebinding ${dev##*/} to ${drv##*/} to get its Wi-Fi interface back"
+    printf '%s' "${dev##*/}" >"$drv/unbind" || true
+    sleep 1
+    printf '%s' "${dev##*/}" >"$drv/bind" || true
+    restored=1
+  else
+    echo "warning: ${phy##*/} has no Wi-Fi interface and its driver cannot be rebound; reboot to get it back" >&2
+  fi
+done
+if ((restored)); then
+  # The kernel names the new interface and udev sets it up; wait for both (at most 10 s).
+  for _ in $(seq 20); do
+    compgen -G "/sys/class/ieee80211/phy*/device/net/*" >/dev/null && break
+    sleep 0.5
+  done
+  udevadm settle --timeout=5 2>/dev/null || true
+  compgen -G "/sys/class/ieee80211/phy*/device/net/*" >/dev/null ||
+    echo "warning: the Wi-Fi interface did not come back; reboot, and NetworkManager will have it" >&2
+fi
+
+backup=/etc/systemd/network/mercury-retired-$stamp
+for file in /etc/systemd/network/20-ethernet.network /etc/systemd/network/20-wlan.network /etc/systemd/network/20-wwan.network; do
+  [[ -f $file ]] || continue
+  install -d -m 755 "$backup"
+  mv -- "$file" "$backup/"
+  echo "moved $file to $backup"
+done
+
+systemctl enable NetworkManager.service >/dev/null 2>&1 || true
+systemctl restart NetworkManager.service
+nmcli connection reload >/dev/null 2>&1 || true
+
+echo "NetworkManager has the network now ($carried Wi-Fi networks carried over)."
+if ((${#skipped[@]})); then
+  echo "Not carried over:"
+  printf '  %s\n' "${skipped[@]}"
+fi
+echo "To undo: systemctl enable --now iwd systemd-networkd, and move the files in $backup back."

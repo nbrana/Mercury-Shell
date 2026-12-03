@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# mercury-niri-pick-color: pick a colour from the screen with niri's picker (Super+Print),
+# copy it as #rrggbb, and say so in a notification. Replaces Omarchy's hyprpicker -a.
+# Usage: mercury-niri-pick-color [--print]   (--print only prints it, without copying)
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-niri-pick-color [--print]" >&2
+  exit 2
+}
+
+print_only=0
+case "${1:-}" in
+  "") ;;
+  --print) print_only=1 ;;
+  *) usage ;;
+esac
+(($# <= 1)) || usage
+
+command -v niri >/dev/null 2>&1 || { echo "mercury-niri-pick-color: needs niri" >&2; exit 1; }
+
+# niri prints "Picked color: rgb(r, g, b)" and "Hex: #rrggbb"; Esc prints nothing.
+out=$(niri msg pick-color 2>/dev/null || true)
+hex=$(grep -oiE '#[0-9a-f]{6}' <<<"$out" | head -n 1 || true)
+if [[ -z $hex ]]; then
+  # Older niri prints only the rgb() triple in 0..1 floats or 0..255 ints.
+  rgb=$(grep -oE 'rgb\([^)]*\)' <<<"$out" | head -n 1 || true)
+  [[ -n $rgb ]] || exit 0
+  hex=$(awk -F'[(), ]+' '{
+    r = $2; g = $3; b = $4
+    if (r <= 1 && g <= 1 && b <= 1) { r *= 255; g *= 255; b *= 255 }
+    printf "#%02x%02x%02x", r + 0.5, g + 0.5, b + 0.5 }' <<<"$rgb")
+fi
+hex=${hex,,}
+
+if ((print_only)); then
+  echo "$hex"
+  exit 0
+fi
+
+if command -v wl-copy >/dev/null 2>&1; then
+  printf '%s' "$hex" | wl-copy
+fi
+if command -v notify-send >/dev/null 2>&1; then
+  notify-send -a Mercury -u low -i color-select "Copied $hex" "Picked from the screen" 2>/dev/null || true
+fi
+echo "$hex"

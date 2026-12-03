@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Open Mercury's documentation in the browser: the repository's GitHub page (README and docs/)
+# when the checkout has a GitHub remote, else the local docs folder.
+# Usage: mercury-launch-docs [--print]   (--print shows the address instead of opening it)
+set -euo pipefail
+
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+ROOT=$(dirname -- "$(dirname -- "$SELF")")
+
+print=false
+case "${1:-}" in
+  "") ;;
+  --print) print=true ;;
+  *) echo "Usage: mercury-launch-docs [--print]" >&2; exit 2 ;;
+esac
+
+url=""
+remote=$(git -C "$ROOT" remote get-url origin 2>/dev/null || true)
+if [[ $remote =~ ^(https://github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$ ]]; then
+  slug=${BASH_REMATCH[2]%.git}
+  url="https://github.com/$slug#readme"
+fi
+[[ -n $url ]] || url="file://$ROOT/docs/"
+
+if $print; then
+  echo "$url"
+else
+  xdg-open "$url" >/dev/null 2>&1 &
+  disown
+fi

@@ -19,6 +19,8 @@ Singleton {
   property var outputs: ({})
   property var keyboardLayouts: []
   property int keyboardLayoutIndex: 0
+  // Name of the active keyboard layout ("English (US)"), "" until known.
+  readonly property string keyboardLayout: root.keyboardLayouts[root.keyboardLayoutIndex] || ""
   property bool overviewOpen: false
   // Output holding the focused workspace; "" until the first event arrives.
   property string focusedOutput: ""
@@ -30,7 +32,7 @@ Singleton {
   function screenNamed(name) {
     if (!name) return null
     var screens = Quickshell.screens
-    for (var i = 0; i < screens.length; i++) {
+    for (let i = 0; i < screens.length; i++) {
       if (screens[i].name === name) return screens[i]
     }
     return null
@@ -98,8 +100,8 @@ Singleton {
       root.workspaces = data.workspaces.map(root.mapWorkspace)
       root.refreshFocus()
     } else if (name === "WorkspaceActivated") {
-      var activatedOutput = ""
-      for (var i = 0; i < root.workspaces.length; i++) {
+      let activatedOutput = ""
+      for (let i = 0; i < root.workspaces.length; i++) {
         if (root.workspaces[i].id === data.id) activatedOutput = root.workspaces[i].output
       }
       root.workspaces = root.workspaces.map(function(ws) {
@@ -121,8 +123,8 @@ Singleton {
       root.windows = data.windows.map(root.mapWindow)
       root.refreshFocus()
     } else if (name === "WindowOpenedOrChanged") {
-      var incoming = root.mapWindow(data.window)
-      var next = root.windows.filter(function(w) { return w.id !== incoming.id })
+      let incoming = root.mapWindow(data.window)
+      let next = root.windows.filter(function(w) { return w.id !== incoming.id })
       if (incoming.isFocused) {
         next = next.map(function(w) { return Object.assign({}, w, { isFocused: false }) })
       }
@@ -170,9 +172,9 @@ Singleton {
     root.request(["outputs"], function(data) {
       if (!data || typeof data !== "object") return
       var map = {}
-      for (var name in data) {
-        var o = data[name]
-        var l = o.logical || {}
+      for (let name in data) {
+        let o = data[name]
+        let l = o.logical || {}
         map[name] = {
           name: name,
           make: o.make || "",
@@ -198,6 +200,11 @@ Singleton {
     Util.run(["sh", "-c",
       "niri msg action focus-monitor \"$1\" && niri msg action focus-workspace \"$2\"",
       "sh", ws.output, String(ws.idx)])
+  }
+
+  // Keyboard layout: "next", "prev" or a layout index (niri's switch-layout).
+  function switchLayout(target) {
+    action(["switch-layout", String(target)])
   }
 
   function focusWindow(id) {

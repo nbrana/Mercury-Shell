@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Open your menu extension file, ~/.config/mercury/menu.json, for editing. It is created as an
+# empty object if missing (the file's rows are merged over the built-in menu; see the header of
+# shell/Menu/menu.json for the fields). The shell reloads it when the file changes.
+# Usage: mercury-setup-menu [--dry-run]
+# Exit: 0 opened (or would be), 1 failed, 2 usage.
+set -euo pipefail
+
+dry_run=0
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry_run=1 ;;
+  *) echo "Usage: mercury-setup-menu [--dry-run]" >&2; exit 2 ;;
+esac
+
+file=$HOME/.config/mercury/menu.json
+
+if (( dry_run )); then
+  echo "would create $file if missing, then run: mercury-launch-editor $file"
+  exit 0
+fi
+
+mkdir -p -- "$(dirname -- "$file")"
+if [[ ! -e $file ]]; then
+  printf '// Your menu rows. Merged over the built-in menu; see shell/Menu/menu.json.\n{}\n' >"$file"
+fi
+mercury-launch-editor "$file"

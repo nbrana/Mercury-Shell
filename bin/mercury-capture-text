@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Copy the text in a screen region (OCR). Pick a box with slurp; grim captures it and
+# tesseract reads it; the text goes to the clipboard. Port of omarchy-capture-text.
+# Languages: MERCURY_OCR_LANGS (default eng; e.g. eng+deu, with tesseract-data-* installed).
+# Usage: mercury-capture-text
+set -euo pipefail
+
+(($# == 0)) || { echo "Usage: mercury-capture-text" >&2; exit 2; }
+
+notify() {
+  command -v notify-send >/dev/null 2>&1 && notify-send -a Mercury "$@" 2>/dev/null || true
+}
+
+for c in tesseract grim slurp wl-copy; do
+  if ! command -v "$c" >/dev/null 2>&1; then
+    notify -u critical "Text capture" "$c is missing. Install: mercury-pkg-add tesseract tesseract-data-eng grim slurp wl-clipboard"
+    exit 1
+  fi
+done
+
+box=$(slurp 2>/dev/null) || exit 0
+[[ -n $box ]] || exit 0
+
+text=$(grim -g "$box" - | tesseract stdin stdout --oem 1 --psm 6 -l "${MERCURY_OCR_LANGS:-eng}" --dpi 300 \
+  -c preserve_interword_spaces=1 2>/dev/null) || true
+
+if [[ -z ${text//[[:space:]]/} ]]; then
+  notify -u critical "Text capture" "No text found in that area"
+  exit 1
+fi
+
+printf '%s' "$text" | wl-copy
+notify -t 2000 "Text copied" "$(printf '%s' "$text" | head -c 120)"

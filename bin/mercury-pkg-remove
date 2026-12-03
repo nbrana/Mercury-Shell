@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Pick explicitly installed packages with fzf and remove them (mercury-pkg-drop). Interactive;
+# run it in a terminal (Remove > Package does). Tab marks several.
+# Usage: mercury-pkg-remove [--dry-run]
+set -euo pipefail
+
+dry=()
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry=(--dry-run) ;;
+  *) echo "Usage: mercury-pkg-remove [--dry-run]" >&2; exit 2 ;;
+esac
+
+if ! command -v fzf >/dev/null 2>&1; then
+  echo "fzf is needed to pick packages. Install it: mercury-pkg-add fzf" >&2
+  exit 1
+fi
+
+mapfile -t picked < <(pacman -Qqe | fzf --multi \
+  --header "Installed packages (Tab marks several, Enter removes)" \
+  --preview 'pacman -Qi -- {1} 2>/dev/null' --preview-window 'right,60%,wrap' || true)
+
+if (( ${#picked[@]} == 0 )); then
+  echo "Nothing picked."
+  exit 0
+fi
+
+mercury-pkg-drop "${dry[@]}" "${picked[@]}"

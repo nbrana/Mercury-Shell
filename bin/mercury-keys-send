@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# mercury-keys-send: universal clipboard keys. Super+C, Super+V, Super+X and Super+A send the
+# app's own copy, paste, cut and select-all chords with wtype: Ctrl+C/V/X/A, or Ctrl+Shift+C/V
+# in a terminal, where Ctrl+C interrupts. Port of Omarchy's clipboard.lua. wtype types through
+# a virtual keyboard, so the Super key still held down is not added to the chord.
+# Usage: mercury-keys-send copy|paste|cut|select-all
+set -euo pipefail
+
+# App ids of terminals, which take Ctrl+Shift for copy and paste.
+TERMINALS='^(foot|footclient|Alacritty|alacritty|kitty|com\.mitchellh\.ghostty|org\.wezfurlong\.wezterm|xterm|XTerm|konsole|org\.kde\.konsole|gnome-terminal-server|org\.gnome\.Console|org\.gnome\.Ptyxis|com\.raggesilver\.BlackBox|mercury-console)$'
+
+usage() {
+  echo "Usage: mercury-keys-send copy|paste|cut|select-all" >&2
+  exit 2
+}
+
+(($# == 1)) || usage
+case "$1" in
+  copy) key=c ;;
+  paste) key=v ;;
+  cut) key=x ;;
+  select-all) key=a ;;
+  *) usage ;;
+esac
+
+if ! command -v wtype >/dev/null 2>&1; then
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a Mercury -u low "Universal $1 needs wtype" "Install it with: sudo pacman -S wtype"
+  fi
+  exit 1
+fi
+
+shift_too=0
+if [[ $key == c || $key == v ]] && command -v jq >/dev/null 2>&1; then
+  app=$(niri msg -j focused-window 2>/dev/null | jq -r '.app_id // empty' 2>/dev/null || true)
+  if [[ -n $app && $app =~ $TERMINALS ]]; then shift_too=1; fi
+fi
+
+if ((shift_too)); then
+  exec wtype -M ctrl -M shift -k "$key" -m shift -m ctrl
+else
+  exec wtype -M ctrl -k "$key" -m ctrl
+fi

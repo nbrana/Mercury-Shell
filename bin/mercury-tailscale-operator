@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Make the current user a Tailscale operator, so `tailscale up/down/set/switch` work without root
+# (the Tailscale panel needs this to list and switch accounts). It needs root once, so it runs
+# `sudo tailscale set --operator=$USER` when started in a terminal (the panel opens one), and
+# otherwise prints the command.
+#
+# Usage: mercury-tailscale-operator [--dry-run]
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-tailscale-operator [--dry-run]" >&2
+  exit 2
+}
+
+dry_run=false
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry_run=true ;;
+  *) usage ;;
+esac
+(( $# <= 1 )) || usage
+
+user=${USER:-$(id -un)}
+[[ $user =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || { echo "Unexpected user name: $user" >&2; exit 1; }
+command -v tailscale >/dev/null 2>&1 || { echo "tailscale is not installed: sudo pacman -S tailscale" >&2; exit 1; }
+
+cmd=(sudo tailscale set "--operator=$user")
+if [[ $dry_run == true || ! -t 0 ]]; then
+  echo "Run this to let $user control Tailscale:"
+  echo "  ${cmd[*]}"
+  exit 0
+fi
+
+echo "Letting $user control Tailscale (sudo asks for your password)."
+"${cmd[@]}"
+echo "Done. The Tailscale panel can now switch accounts and exit nodes."

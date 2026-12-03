@@ -1,52 +1,53 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import qs.Commons
 import qs.Services
+import qs.Ui as Ui
+import "."
 import "../Glyphs.js" as Glyphs
 
-// Input panel: volume and mute for the default source, and the input devices (click
-// to make one the default). Port of omarchy/shell/plugins/bar/widgets/Microphone.qml
-// and the input half of the audio panel.
+// Microphone panel, for the microphone chip: the input half of the audio panel on its own.
+// A hero with a mute switch, the input slider (Enter or right click mutes), a live level
+// meter and the input devices (Enter or click makes one the default and moves recording
+// streams onto it). Keys: m mutes. Port of Omarchy's microphone widget plus the input half
+// of omarchy/shell/plugins/panels/audio.
 PanelPopup {
   id: panel
 
   panelId: "microphone"
-  title: "Microphone"
+  implicitWidth: Ui.UiStyle.space(360)
 
-  Slider {
+  onOpenedChanged: Audio.watch(panel.opened)
+  Component.onDestruction: if (panel.opened) Audio.watch(false)
+
+  onTextKey: (text, modifiers) => {
+    if (text === "m" || text === "M") Audio.toggleSourceMute()
+  }
+
+  Ui.PanelHero {
     width: parent.width
-    label: "Input"
-    value: Audio.sourceVolume
-    enabled: Audio.hasSource
-    onMoved: (v) => Audio.setSourceVolume(v)
-  }
-
-  ItemRow {
-    width: parent.width
-    glyph: Audio.sourceMuted ? Glyphs.MIC_OFF : Glyphs.MIC_ON
-    text: Audio.sourceMuted ? "Unmute microphone" : "Mute microphone"
-    onActivated: Audio.toggleSourceMute()
-  }
-
-  Text {
-    visible: Audio.sources.length > 0
-    text: "Input device"
-    color: Theme.muted
-    font.family: Theme.fontFamily
-    font.pixelSize: Theme.fontSize - 1
-  }
-
-  Repeater {
-    model: Audio.sources
-
-    delegate: ItemRow {
-      required property var modelData
-
-      width: parent.width
-      text: Audio.nodeLabel(modelData)
-      selected: !!Audio.source && modelData.id === Audio.source.id
-      onActivated: Audio.setDefaultSource(modelData)
+    glyph: Audio.hasSource && !Audio.sourceMuted ? Glyphs.MIC_ON : Glyphs.MIC_OFF
+    iconOpacity: Audio.sourceMuted ? 0.5 : 1
+    title: "Microphone"
+    meta: !Audio.hasSource ? "No input" : (Audio.sourceMuted ? "Muted" : Audio.sourceName)
+    trailingControl: Component {
+      Ui.ToggleSwitch {
+        id: micSwitch
+        checked: Audio.hasSource && !Audio.sourceMuted
+        enabled: Audio.hasSource
+        panelFocusable: true
+        onToggled: Audio.toggleSourceMute()
+        Ui.ToolTip {
+          visible: micSwitch.containsMouse
+          text: Audio.sourceMuted ? "Unmute microphone" : "Mute microphone"
+        }
+      }
     }
+  }
+
+  Ui.Separator { width: parent.width }
+
+  AudioPanelInput {
+    active: panel.opened
   }
 }

@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Starts or stops the terminal screensaver (idle.screensaverStyle "tte"): one fullscreen
+# foot window per monitor, each running mercury-screensaver-tte. The window on the
+# focused monitor opens last, so it holds the keyboard and a key press ends the
+# screensaver instead of reaching an app. Windows carry the app id mercury-screensaver,
+# and `stop` closes every one through niri. Overlays/Idle.qml calls this; the clock
+# screensaver needs nothing from here.
+# Usage: mercury-screensaver-launch [--dry-run] start | stop | status
+#   start    open the screensaver (needs foot and tte; exits 3 when tte is missing)
+#   stop     close every screensaver window
+#   status   print how many screensaver windows are open
+set -euo pipefail
+
+APP_ID=mercury-screensaver
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+BIN_DIR=$(dirname -- "$SELF")
+dry_run=0
+
+usage() {
+  echo "Usage: mercury-screensaver-launch [--dry-run] start | stop | status" >&2
+  exit 2
+}
+
+run() {
+  if ((dry_run)); then
+    printf 'would run:'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+window_ids() {
+  niri msg -j windows 2>/dev/null | jq -r --arg app "$APP_ID" '.[] | select(.app_id == $app) | .id'
+}
+
+# Waits up to 3 s for a screensaver window that is not in the list given, so the next
+# one opens only after this one has mapped on its monitor.
+wait_for_new() {
+  local before=$1 id tries=0
+  while ((tries < 30)); do
+    while read -r id; do
+      [[ -n $id ]] || continue
+      grep -qx -- "$id" <<<"$before" || return 0
+    done < <(window_ids)
+    sleep 0.1
+    tries=$((tries + 1))
+  done
+  return 1
+}
+
+start() {
+  command -v foot >/dev/null 2>&1 || { echo "mercury-screensaver-launch: foot is not installed" >&2; exit 3; }
+  command -v tte >/dev/null 2>&1 || { echo "mercury-screensaver-launch: tte is not installed (AUR: python-terminaltexteffects)" >&2; exit 3; }
+  [[ -z $(window_ids) ]] || return 0
+
+  local focused outputs out before
+  focused=$(niri msg -j focused-output 2>/dev/null | jq -r '.name // empty')
+  mapfile -t outputs < <(niri msg -j outputs | jq -r 'keys[]' | grep -vxF -- "$focused" || true)
+  [[ -n $focused ]] && outputs+=("$focused")
+
+  for out in "${outputs[@]}"; do
+    [[ -n $out ]] || continue
+    before=$(window_ids)
+    run niri msg action focus-monitor "$out"
+    run niri msg action spawn -- foot --app-id="$APP_ID" --fullscreen \
+      -o "colors.alpha=1" -o "cursor.blink=no" "$BIN_DIR/mercury-screensaver-tte"
+    ((dry_run)) || wait_for_new "$before" || true
+  done
+}
+
+stop() {
+  local id
+  while read -r id; do
+    [[ -n $id ]] && run niri msg action close-window --id "$id"
+  done < <(window_ids)
+  return 0
+}
+
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=1
+  shift
+fi
+(($# == 1)) || usage
+
+case $1 in
+  start) start ;;
+  stop) stop ;;
+  status) window_ids | grep -c . || true ;;
+  *) usage ;;
+esac
