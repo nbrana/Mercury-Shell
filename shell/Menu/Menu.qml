@@ -68,6 +68,25 @@ PanelWindow {
   property var marked: ({})
   // Alt held: rows with an `alt` show their stand-in.
   property bool altHeld: false
+  // The card opens centred. The first search keystroke or move into a submenu pins its top
+  // edge (and the rows' height), so it grows and shrinks downward instead of re-centring on
+  // every change. Hiding releases both.
+  property int frozenTop: -1
+  property int frozenRows: -1
+  readonly property int gapsOut: UiStyle.space(24)
+  // Menus whose rows are long enough to want the wider card.
+  readonly property var wideMenus: ({ "appearance.font": true, "update.kernel": true, "trigger.capture.screenrecord": true })
+  readonly property bool wide: view.kind === "keys" || view.kind === "list" || view.kind === "pick"
+    || view.kind === "input" || (view.kind === "tree" && wideMenus[view.id] === true)
+  readonly property int cardWidth: Math.min(view.kind === "grid" ? UiStyle.space(600)
+    : wide ? UiStyle.space(520) : UiStyle.space(300), root.width - gapsOut * 2)
+  readonly property int contentMargin: UiStyle.space(14)
+  readonly property int headerHeight: Math.max(UiStyle.space(34), Theme.fontSize + UiStyle.space(18))
+  readonly property int contentSpacing: UiStyle.space(8)
+  // The app waiting on an uninstall confirm, and what removing it would do.
+  property var deleteEntry: null
+  property string deleteKind: ""
+  readonly property string uninstallTool: Quickshell.shellDir + "/../bin/mercury-dock-uninstall"
 
   // Condition answers for this opening of the menu.
   property int condGen: 0
@@ -173,6 +192,9 @@ PanelWindow {
     visible = false
     altHeld = false
     stack = []
+    frozenTop = -1
+    frozenRows = -1
+    deleteEntry = null
   }
 
   function toggle() {
@@ -232,6 +254,8 @@ PanelWindow {
     if (!visible) {
       listCache = ({})
       condsRun = false
+      frozenTop = -1
+      frozenRows = -1
     }
     stack = below
     enter(v)
@@ -252,23 +276,35 @@ PanelWindow {
   }
 
   function push(v) {
+    freeze()
     stack = stack.concat([view])
     enter(v)
   }
 
-  // Esc: clear the query first, then step back, and close from the top view.
+  // Pins the card's top edge and the rows' height at their current values.
+  function freeze() {
+    if (!visible || frozenTop >= 0 || view.kind === "input") return
+    frozenTop = card.y
+    frozenRows = rowList.visible ? rowList.height : (appGrid.visible ? appGrid.height : -1)
+  }
+
+  // Esc: clear the query first, then close (cancelling a pick).
   function back() {
     if (query.text !== "") {
       query.text = ""
       return
     }
-    if (stack.length === 0) {
-      hide()
-      return
-    }
+    hide()
+  }
+
+  // Backspace, Left or a right click: one view up. False at the top.
+  function goBack() {
+    if (stack.length === 0) return false
+    freeze()
     var prev = stack[stack.length - 1]
     stack = stack.slice(0, -1)
     enter(prev)
+    return true
   }
 
   // Conditions -------------------------------------------------------------------
@@ -521,8 +557,9 @@ PanelWindow {
       var base = tree.nodes[x]
       var n = root.effectiveNode(base, ctx)
       var path = Tree.pathLabel(tree, x)
-      var disabled = Tree.evaluate(n.disabled, ctx) === true
-      var checked = disabled || Tree.evaluate(n.checked, ctx) === true
+      // A row with no `disabled` or `checked` condition is neither (an absent `when` is true).
+      var disabled = n.disabled ? Tree.evaluate(n.disabled, ctx) === true : false
+      var checked = disabled || (n.checked ? Tree.evaluate(n.checked, ctx) === true : false)
       return {
         label: n.label,
         sub: q === "" ? n.description : path,
@@ -582,26 +619,29 @@ PanelWindow {
     })
   }
 
-  function headerText() {
+  // The search line's placeholder: the open menu's own title, then an ellipsis.
+  function placeholderText() {
     var v = view
+    var t = ""
     if (v.kind === "tree") {
-      if (v.id === "") return "Menu"
-      let n = tree.nodes[v.id]
-      return n && n.title ? n.title : Tree.pathLabel(tree, v.id)
-    }
-    if (v.kind === "apps" || v.kind === "grid") return "Apps"
-    if (v.kind === "keys") return v.node ? (v.node.title || Tree.pathLabel(tree, v.node.id)) : "Keybindings"
-    if (v.kind === "list") return v.node.title || Tree.pathLabel(tree, v.node.id)
-    if (v.kind === "pick" || v.kind === "input") return v.title
-    return ""
+      if (v.id === "") t = "Go"
+      else {
+        var n = tree.nodes[v.id]
+        t = n ? (n.title || n.label) : ""
+      }
+    } else if (v.kind === "apps" || v.kind === "grid") t = "Apps"
+    else if (v.kind === "keys") t = v.node ? (v.node.title || v.node.label) : "Keybindings"
+    else if (v.kind === "list") t = v.node.title || v.node.label
+    else if (v.kind === "pick" || v.kind === "input") t = v.title
+    if (v.kind === "input") return (v.placeholder || t || "Type, then Enter")
+    return t + "…"
   }
 
+  // Only a multi-select needs a hint: Tab is not discoverable. Everything else is the usual keys.
   function footerText() {
     var v = view
     if (v.kind === "pick" && v.multi) return "Tab: mark    Enter: done    Esc: cancel"
-    if (v.kind === "input") return "Enter: done    Esc: cancel"
-    if (v.kind === "tree") return "Enter: open    Alt: alternatives    Esc: back"
-    return "Enter: open    Esc: back"
+    return ""
   }
 
   // Actions --------------------------------------------------------------------
@@ -620,15 +660,21 @@ PanelWindow {
 
   function move(step) {
     if (itemCount === 0) return
-    var target = Math.max(0, Math.min(itemCount - 1, selected + step))
     if (view.kind === "grid") {
-      selected = target
+      selected = Math.max(0, Math.min(itemCount - 1, selected + step))
       return
     }
+    rowList.resetPointer()
     var dir = step > 0 ? 1 : -1
+    // A single step wraps around the ends, like Omarchy's menu; a page step stops at them.
+    var target = selected + step
+    if (Math.abs(step) === 1) target = (target + itemCount) % itemCount
+    else target = Math.max(0, Math.min(itemCount - 1, target))
     var before = selected
-    moveTo(target, dir)
-    if (rows[selected] && rows[selected].disabled) selected = before
+    var i = target
+    var guard = 0
+    while (rows[i] && rows[i].disabled && guard++ < itemCount) i = (i + dir + itemCount) % itemCount
+    selected = (rows[i] && rows[i].disabled) ? before : i
   }
 
   function activateSelected() {
@@ -759,24 +805,66 @@ PanelWindow {
     return appGrid.columns
   }
 
+  // Uninstall (apps list) ---------------------------------------------------------
+
+  // Asks mercury-dock-uninstall what removing the app would do, then asks to confirm.
+  function askUninstall(entry) {
+    if (!entry) return
+    Util.capture([root.uninstallTool, "--print", entry.id], function(out, code) {
+      var kind = String(out || "").trim().split("\t")[0]
+      if (code !== 0 || kind === "" || kind === "none") {
+        Util.run(["notify-send", "--app-name=Menu", entry.name + " cannot be uninstalled from here"])
+        return
+      }
+      root.deleteKind = kind
+      root.deleteEntry = entry
+    })
+  }
+
+  // The uninstall runs in a terminal, where it asks again and sudo prompts, never the shell.
+  function runUninstall() {
+    var entry = root.deleteEntry
+    root.deleteEntry = null
+    if (!entry) return
+    hide()
+    Util.run(["xdg-terminal-exec", "--title=Uninstall " + entry.name, "-e", "bash", "-c",
+      "\"$0\" \"$1\"; read -r -p 'Press Enter to close ' _", root.uninstallTool, entry.id])
+  }
+
   // Keys -----------------------------------------------------------------------
 
   function handleKey(event) {
     var key = event.key
+    if (root.deleteEntry) {
+      deleteConfirm.handleKey(event)
+      event.accepted = true
+      return
+    }
     if (key === Qt.Key_Alt) {
       altHeld = true
       return
     }
     altHeld = (event.modifiers & Qt.AltModifier) !== 0
+    var empty = query.text === ""
+    var atEnd = query.cursorPosition >= query.text.length
     if (key === Qt.Key_Escape) back()
-    else if (key === Qt.Key_Backspace && query.text === "" && stack.length > 0) back()
+    else if (key === Qt.Key_Delete && view.kind === "apps" && rows[selected] && rows[selected].entry) askUninstall(rows[selected].entry)
+    else if (key === Qt.Key_Backspace && empty && goBack()) { /* stepped up */ }
+    else if (key === Qt.Key_Left && empty && view.kind !== "grid" && goBack()) { /* stepped up */ }
     else if (key === Qt.Key_Tab && view.kind === "pick" && view.multi) toggleMark()
     else if (key === Qt.Key_Down) move(view.kind === "grid" ? columns() : 1)
     else if (key === Qt.Key_Up) move(view.kind === "grid" ? -columns() : -1)
-    else if (key === Qt.Key_Right && view.kind === "grid" && query.text === "") move(1)
-    else if (key === Qt.Key_Left && view.kind === "grid" && query.text === "") move(-1)
+    else if (key === Qt.Key_PageDown && view.kind !== "grid") move(6)
+    else if (key === Qt.Key_PageUp && view.kind !== "grid") move(-6)
+    else if (key === Qt.Key_Right && view.kind === "grid" && empty) move(1)
+    else if (key === Qt.Key_Left && view.kind === "grid" && empty) move(-1)
+    else if (key === Qt.Key_Right && view.kind !== "grid" && view.kind !== "input" && atEnd) activateSelected()
     else if (key === Qt.Key_Return || key === Qt.Key_Enter) activateSelected()
-    else return
+    else {
+      // Anything that edits the search line pins the card first, so it does not re-centre.
+      if (event.text.length > 0 || key === Qt.Key_Backspace) freeze()
+      return
+    }
     event.accepted = true
   }
 
@@ -787,7 +875,7 @@ PanelWindow {
   // Dimmed backdrop. A click outside the card closes the menu.
   Rectangle {
     anchors.fill: parent
-    color: Qt.alpha(Theme.background, 0.6)
+    color: Qt.alpha(Theme.background, 0.5)
   }
 
   MouseArea {
@@ -795,48 +883,68 @@ PanelWindow {
     onClicked: root.hide()
   }
 
-  Card {
+  Rectangle {
     id: card
 
-    anchors.horizontalCenter: parent.horizontalCenter
-    anchors.top: parent.top
-    anchors.topMargin: 120
-    width: 600
-    height: content.implicitHeight + 24
+    readonly property int topCentered: Math.max(root.gapsOut, Math.round((root.height - card.height) / 2))
 
-    // Swallow clicks on the card so they do not reach the backdrop.
+    anchors.horizontalCenter: parent.horizontalCenter
+    y: root.frozenTop >= 0 ? root.frozenTop : card.topCentered
+    width: root.cardWidth
+    height: content.implicitHeight + root.contentMargin * 2
+    color: Theme.background
+    border.color: Theme.foreground
+    border.width: Math.max(1, UiStyle.space(2))
+    radius: Theme.radius
+
+    // Clicks stay on the card. A right click or the back button goes up one view.
     MouseArea {
       anchors.fill: parent
+      acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.BackButton
+      onClicked: (mouse) => {
+        if (mouse.button !== Qt.LeftButton) root.goBack()
+      }
     }
 
     Column {
       id: content
 
-      x: 12
-      y: 12
-      width: card.width - 24
-      spacing: 8
+      x: root.contentMargin
+      y: root.contentMargin
+      width: card.width - root.contentMargin * 2
+      spacing: root.contentSpacing
 
-      Text {
-        width: parent.width
-        text: root.headerText()
-        color: Theme.muted
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.fontSize - 2
-        elide: Text.ElideLeft
-      }
-
+      // The search line, with a back arrow below the top menu.
       Item {
         width: parent.width
-        height: query.implicitHeight
+        height: root.headerHeight
+
+        PanelActionButton {
+          id: backButton
+
+          anchors.left: parent.left
+          anchors.verticalCenter: parent.verticalCenter
+          visible: root.stack.length > 0
+          iconText: "←"
+          tooltipText: "Back"
+          foreground: Util.alpha(Theme.foreground, 0.55)
+          hoverColor: Theme.accent
+          fontSize: Theme.fontSize + 2
+          onClicked: root.goBack()
+        }
 
         TextInput {
           id: query
 
-          anchors.fill: parent
+          anchors.left: backButton.visible ? backButton.right : parent.left
+          anchors.leftMargin: backButton.visible ? UiStyle.space(8) : 0
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
           color: Theme.foreground
           font.family: Theme.fontFamily
-          font.pixelSize: Theme.fontSize + 3
+          font.pixelSize: Theme.fontSize + 2
+          selectByMouse: true
+          clip: true
           focus: true
           echoMode: root.view.kind === "input" && root.view.password ? TextInput.Password : TextInput.Normal
           onTextChanged: root.refreshRows(false)
@@ -845,31 +953,37 @@ PanelWindow {
         }
 
         Text {
-          anchors.fill: parent
-          visible: query.text === ""
-          text: root.view.kind === "input" ? (root.view.placeholder || "Type, then Enter") : "Type to filter"
-          color: Theme.muted
+          anchors.fill: query
+          verticalAlignment: Text.AlignVCenter
+          visible: query.text === "" && !query.preeditText
+          textFormat: Text.PlainText
+          text: root.placeholderText()
+          color: Theme.foreground
+          opacity: 0.58
           font: query.font
+          elide: Text.ElideRight
         }
-      }
-
-      Rectangle {
-        width: parent.width
-        height: 1
-        color: Theme.surface
       }
 
       Rows {
         id: rowList
 
         width: parent.width
-        visible: root.view.kind !== "grid" && root.view.kind !== "input"
+        visible: root.view.kind !== "grid" && root.view.kind !== "input" && root.rows.length > 0
         rows: root.rows
         selected: root.selected
+        alwaysDetail: root.view.kind !== "tree" && root.view.kind !== "apps"
+        searching: query.text !== ""
+        deletable: root.view.kind === "apps"
+        maxHeight: Math.max(rowHeight, Math.min(root.frozenRows >= 0 ? root.frozenRows : 100000,
+          root.height - (root.frozenTop >= 0 ? root.frozenTop : root.gapsOut) - root.gapsOut
+          - root.contentMargin * 2 - root.headerHeight - root.contentSpacing
+          - (footer.visible ? footer.height + root.contentSpacing : 0)))
         onHovered: (index) => {
           if (!(root.rows[index] && root.rows[index].disabled)) root.selected = index
         }
         onActivated: (index) => root.activateRow(root.rows[index])
+        onDeleteRequested: (index) => root.askUninstall(root.rows[index] && root.rows[index].entry)
       }
 
       AppGrid {
@@ -879,6 +993,9 @@ PanelWindow {
         visible: root.view.kind === "grid"
         entries: root.entries
         selected: root.selected
+        maxHeight: Math.max(UiStyle.space(104), Math.min(root.frozenRows >= 0 ? root.frozenRows : 100000,
+          root.height - (root.frozenTop >= 0 ? root.frozenTop : root.gapsOut) - root.gapsOut
+          - root.contentMargin * 2 - root.headerHeight - root.contentSpacing))
         onHovered: (index) => root.selected = index
         onActivated: (index) => {
           root.selected = index
@@ -886,23 +1003,64 @@ PanelWindow {
         }
       }
 
-      Text {
+      // Nothing to show: a glyph and a line, centred where the rows would be.
+      Column {
         width: parent.width
-        visible: root.itemCount === 0 && query.text !== "" && root.view.kind !== "input"
-        text: root.view.kind === "pick" && !root.view.multi ? "No matches. Enter uses what you typed" : "No matches"
-        color: Theme.muted
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.fontSize
-        horizontalAlignment: Text.AlignHCenter
+        height: UiStyle.space(110)
+        visible: root.itemCount === 0 && root.view.kind !== "input"
+        spacing: UiStyle.space(8)
+
+        Item { width: 1; height: UiStyle.space(10) }
+
+        Text {
+          width: parent.width
+          horizontalAlignment: Text.AlignHCenter
+          text: "󰈉"
+          color: Theme.accent
+          opacity: 0.8
+          font.family: Theme.iconFamily
+          font.pixelSize: Theme.fontSize * 2
+        }
+
+        Text {
+          width: parent.width
+          horizontalAlignment: Text.AlignHCenter
+          textFormat: Text.PlainText
+          wrapMode: Text.Wrap
+          text: query.text !== ""
+            ? (root.view.kind === "pick" && !root.view.multi ? "No matches. Enter uses what you typed" : "No matches for “" + query.text + "”")
+            : "Nothing here"
+          color: Theme.foreground
+          opacity: 0.7
+          font.family: Theme.fontFamily
+          font.pixelSize: Theme.fontSize + 1
+        }
       }
 
       Text {
+        id: footer
+
         width: parent.width
+        visible: text !== ""
         text: root.footerText()
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize - 2
       }
+    }
+
+    ConfirmDialog {
+      id: deleteConfirm
+
+      anchors.fill: parent
+      opened: root.deleteEntry !== null
+      message: root.deleteEntry ? "Uninstall " + root.deleteEntry.name + "? (" + root.deleteKind + ")" : ""
+      confirmText: "Uninstall"
+      onCanceled: {
+        root.deleteEntry = null
+        query.forceActiveFocus()
+      }
+      onConfirmed: root.runUninstall()
     }
   }
 }
