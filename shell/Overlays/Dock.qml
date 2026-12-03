@@ -39,7 +39,10 @@ Scope {
     readonly property var pinnedList: Model.pinnedIds(Config.get("dock.pinned", []))
     readonly property bool minimizedReady: Model.hasNamedWorkspace(Niri.workspaces, Model.MINIMIZED_WORKSPACE)
     readonly property int pad: Theme.radius
-    // The gap between the dock window and its edge: none while hidden, so the strip sits on it.
+    // The gap between the card and the screen edge, kept inside the window: the window itself
+    // always touches the edge, so a pointer resting there stays over it as the dock opens
+    // (a margin outside the window would make the dock lose hover, close and flash).
+    // None while collapsed, so the strip sits on the edge.
     readonly property int edgeMargin: root.collapsed ? 0 : root.pad
     readonly property int gap: Theme.radius / 2
     readonly property int sliver: 4
@@ -86,17 +89,13 @@ Scope {
     anchors.top: root.dockPosition === "top"
     anchors.left: root.dockPosition === "left"
     anchors.right: root.dockPosition === "right"
-    margins.bottom: root.edgeMargin
-    margins.top: root.edgeMargin
-    margins.left: root.edgeMargin
-    margins.right: root.edgeMargin
     exclusiveZone: 0
     implicitWidth: root.vertical
-        ? (root.collapsed ? root.sliver : card.width + root.menuExtent)
+        ? (root.collapsed ? root.sliver : card.width + root.menuExtent + root.edgeMargin)
         : Math.max(card.width, root.menuOpen ? root.menuWidth : 0)
     implicitHeight: root.vertical
         ? Math.max(card.height, root.menuOpen ? menuBox.height : 0)
-        : (root.collapsed ? root.sliver : card.height + root.menuExtent)
+        : (root.collapsed ? root.sliver : card.height + root.menuExtent + root.edgeMargin)
     WlrLayershell.namespace: "mercury-dock"
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
@@ -361,8 +360,8 @@ Scope {
       let y = (sh - root.height) / 2
       if (root.dockPosition === "left") x = 0
       else if (root.dockPosition === "right") x = sw - root.width
-      else if (root.dockPosition === "top") y = root.edgeMargin
-      else y = sh - root.height - root.edgeMargin
+      else if (root.dockPosition === "top") y = 0
+      else y = sh - root.height
       return Qt.point(x + p.x, y + p.y)
     }
 
@@ -396,8 +395,8 @@ Scope {
       opacity: root.movingDock ? 0.5 : 1
       width: grid.width + 2 * root.pad
       height: grid.height + 2 * root.pad
-      x: root.vertical ? (root.dockPosition === "right" ? root.width - card.width : 0) : (root.width - card.width) / 2
-      y: root.vertical ? (root.height - card.height) / 2 : (root.dockPosition === "bottom" ? root.height - card.height : 0)
+      x: root.vertical ? (root.dockPosition === "right" ? root.width - card.width - root.edgeMargin : root.edgeMargin) : (root.width - card.width) / 2
+      y: root.vertical ? (root.height - card.height) / 2 : (root.dockPosition === "bottom" ? root.height - card.height - root.edgeMargin : root.edgeMargin)
 
       MouseArea {
         id: moveArea
