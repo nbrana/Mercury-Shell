@@ -191,6 +191,13 @@ render() {
   mv -f -- "$tmp" "$out"
 }
 
+# Hold a still of each screen while the theme lands, so the shell cross-fades instead of
+# snapping (shell/Overlays/Cover.qml). Skipped when the shell is not running; released on any exit.
+if command -v qs >/dev/null 2>&1 && qs -c mercury ipc call cover capture >/dev/null 2>&1; then
+  trap 'qs -c mercury ipc call cover release >/dev/null 2>&1 || true' EXIT
+  sleep 0.25
+fi
+
 # colors.json is rewritten in place, not replaced, so the shell's FileView keeps watching it.
 {
   shell_keys=(background surface overlay foreground muted accent urgent warning success)

@@ -21,6 +21,13 @@ ShellRoot {
     void S.Toggles.states
   }
 
+  // True once the wallpaper is on screen: the startup cover lifts on it.
+  property bool wallpaperUp: false
+
+  Cover {
+    ready: shell.wallpaperUp
+  }
+
   Menu {
     id: menu
   }
@@ -58,6 +65,8 @@ ShellRoot {
   Variants {
     model: Quickshell.screens
 
-    delegate: Background {}
+    delegate: Background {
+      onDisplayedChanged: if (primary && displayed !== "") shell.wallpaperUp = true
+    }
   }
 }
