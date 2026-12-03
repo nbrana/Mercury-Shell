@@ -316,8 +316,11 @@ Item {
   readonly property real inactiveLength: root.reveal ? root.inactiveFull : 0
   readonly property real totalLength: root.activeLength + root.inactiveLength
 
-  implicitWidth: root.vertical ? root.thickness : root.totalLength
-  implicitHeight: root.vertical ? root.totalLength : Math.min(root.thickness, UiStyle.space(26))
+  // Keeps one slot of room when nothing shows, so there is a real target left of the
+  // clock to hover (as Omarchy does). Without it the zone had no solid edge to start from.
+  readonly property real minLength: root.slot
+  implicitWidth: root.vertical ? root.thickness : Math.max(root.totalLength, root.minLength)
+  implicitHeight: root.vertical ? Math.max(root.totalLength, root.minLength) : Math.min(root.thickness, UiStyle.space(26))
 
   // Where the hidden ones would show: hovering there reveals them. It reaches past the
   // widget on the side they grow toward (half as far once revealed, since a centred
@@ -327,7 +330,7 @@ Item {
     z: -1
     readonly property real reach: root.inactiveFull * (root.reveal ? 0.5 : 1)
     readonly property real start: root.fixedAtStart ? 0 : -reach
-    readonly property real length: root.totalLength + reach
+    readonly property real length: Math.max(root.totalLength, root.minLength) + reach
     x: root.vertical ? 0 : start
     y: root.vertical ? start : 0
     width: root.vertical ? root.width : Math.max(length, root.slot)
