@@ -9,7 +9,8 @@ xwayland-satellite      # X11 apps under niri; niri starts it on demand
 polkit                  # authentication agent, served by the shell's Polkit overlay
 
 # Terminal and launching
-foot                    # default terminal (Super+Return)
+ghostty                 # default terminal (Super+Return)
+foot                    # fallback terminal; the screensaver runs in it
 xdg-terminal-exec       # opens the default terminal
 xdg-utils               # xdg-mime, xdg-settings: default apps
 

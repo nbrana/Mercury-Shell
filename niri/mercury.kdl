@@ -181,7 +181,7 @@ binds {
     XF86MonBrightnessDown allow-when-locked=true hotkey-overlay-title="Brightness down" { spawn "qs" "-c" "mercury" "ipc" "call" "osd" "brightness" "down"; }
 
     // Apps (Omarchy's Super+Return and Super+Shift keys)
-    Super+Return hotkey-overlay-title="Terminal" { spawn "mercury-default-app-terminal"; }
+    Super+Return hotkey-overlay-title="Terminal" { spawn "xdg-terminal-exec"; }
     Super+Shift+Return hotkey-overlay-title="Browser" { spawn "mercury-default-app-browser" "launch"; }
     Super+Shift+B hotkey-overlay-title="Browser" { spawn "mercury-default-app-browser" "launch"; }
     Super+Shift+N hotkey-overlay-title="Editor" { spawn "mercury-default-app-editor"; }

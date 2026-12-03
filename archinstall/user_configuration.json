@@ -16,6 +16,7 @@
     "quickshell",
     "xwayland-satellite",
     "polkit",
+    "ghostty",
     "foot",
     "xdg-terminal-exec",
     "xdg-utils",

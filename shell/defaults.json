@@ -55,7 +55,7 @@
     "visibility": "always",
     "backdrop": true,
     "pinned": [
-      "foot",
+      "com.mitchellh.ghostty",
       "chromium",
       "obsidian",
       "dev.zed.Zed",

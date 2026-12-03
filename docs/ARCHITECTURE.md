@@ -498,10 +498,19 @@ when present). Both use official Arch repository names only. `install.sh` instal
 `archinstall/make-config.sh` writes the matching archinstall config. To add a package, add it
 to a list, check it with `pacman -Si`, and rerun `archinstall/make-config.sh`.
 
+App theming: `bin/mercury-theme-set` renders `themes/templates/*.tpl` from the theme's
+`colors.toml` into `~/.config/mercury/theme/`, for the programs installed: Ghostty, foot,
+Alacritty, kitty, tmux, btop, Neovim (read at start; `dotfiles/config/nvim/lua/plugins/mercury-theme.lua`)
+and niri. Ghostty, kitty, btop and tmux reload at once; foot and Alacritty on the next window.
+It also sets GNOME's colour scheme (dark or light, from the theme's `mode` or its background),
+which GTK apps and browsers follow. Each app's own config includes its generated file:
+`dotfiles/config/ghostty/config` does it with `config-file = ?~/.config/mercury/theme/ghostty.conf`.
+To theme another app, add a template and a `render` call.
+
 Commands the shell or `bin/` calls, with the package that provides each:
 
-- **Desktop:** `niri` (the compositor), `qs` (quickshell), `xdg-terminal-exec` and `foot`
-  (the terminal), `xwayland-satellite` (X11 apps).
+- **Desktop:** `niri` (the compositor), `qs` (quickshell), `xdg-terminal-exec` and `ghostty`
+  (the terminal; `foot` is the fallback and runs the screensaver), `xwayland-satellite` (X11 apps).
 - **Desktop tools:** `notify-send` (libnotify), `wl-copy`/`wl-paste` (wl-clipboard), `wtype`,
   `cliphist`, `grim`, `slurp`, `gpu-screen-recorder`, `wlsunset`, `brightnessctl`.
 - **Hardware:** `nmcli` (networkmanager), `bluetoothctl` (bluez-utils), `upower`, `wpctl`

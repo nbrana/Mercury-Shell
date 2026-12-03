@@ -1,0 +1,31 @@
+# Mercury: colours and the font come from the theme file that bin/mercury-theme-set writes
+# (the leading ? keeps Ghostty quiet until the first theme is applied).
+config-file = ?~/.config/mercury/theme/ghostty.conf
+
+# Font (the theme file sets the family; the size is here)
+font-family = "JetBrainsMono Nerd Font"
+font-style = Regular
+font-size = 9
+
+# Window
+window-padding-x = 14
+window-padding-y = 14
+confirm-close-surface = false
+resize-overlay = never
+gtk-toolbar-style = flat
+
+# Cursor
+cursor-style = block
+cursor-style-blink = false
+
+# Shell integration, with the cursor left to the settings above and SSH terminfo
+shell-integration-features = no-cursor,ssh-env
+
+# Keys
+keybind = shift+insert=paste_from_clipboard
+keybind = control+insert=copy_to_clipboard
+# Shift+Enter as CSI-u, so TUIs can tell it from Enter.
+keybind = shift+enter=csi:13;2u
+keybind = alt+shift+enter=csi:13;4u
+
+mouse-scroll-multiplier = 0.95

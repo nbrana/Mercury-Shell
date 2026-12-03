@@ -5,8 +5,11 @@
 #   colors.json  the shell palette (keys of shell/Commons/Theme.qml), plus fontFamily and
 #                iconFamily once a font is set
 #   niri.kdl     focus ring and border colours, for niri's config to include
-#   ghostty.conf, foot.ini, alacritty.toml, kitty.conf, tmux.conf, btop.theme
-#                only for the programs installed (tmux is applied to a running server)
+#   ghostty.conf, foot.ini, alacritty.toml, kitty.conf, tmux.conf, btop.theme, neovim.lua
+#                only for the programs installed (Ghostty, kitty, btop and tmux are applied to
+#                running instances; Neovim reads its file at start)
+# It also sets GNOME's colour scheme (dark or light, from the theme's `mode` or its background),
+# which GTK apps such as Files and browsers follow.
 #   background   the theme's first still, when the theme changes
 #   name         the theme's name
 # Templates are in themes/templates/. Usage: mercury-theme-set <theme-name>
@@ -150,8 +153,34 @@ for base in red green yellow blue cyan magenta; do
     C[bright_$base]=$MIXED
   fi
 done
+pick orange orange yellow red
 pick border_active active_border_color accent
 pick border_inactive overlay
+
+# Shades of the background for Neovim, when the theme gives none: darker toward black.
+if [[ -z ${C[dark_background]:-} ]]; then
+  mix "${C[background]}" "#000000" 25
+  C[dark_background]=$MIXED
+fi
+if [[ -z ${C[darker_background]:-} ]]; then
+  mix "${C[background]}" "#000000" 50
+  C[darker_background]=$MIXED
+fi
+if [[ -z ${C[brown]:-} ]]; then
+  mix "${C[orange]}" "${C[background]}" 55
+  C[brown]=$MIXED
+fi
+
+# Light or dark: the theme's `mode`, else the background's brightness.
+mode=${RAW[mode]:-}
+if [[ $mode != light && $mode != dark ]]; then
+  bg=${C[background]#\#}
+  if (( (299 * 16#${bg:0:2} + 587 * 16#${bg:2:2} + 114 * 16#${bg:4:2}) / 1000 > 140 )); then
+    mode=light
+  else
+    mode=dark
+  fi
+fi
 
 # The shell's muted text: foreground, a quarter of the way to the background.
 mix "${C[foreground]}" "${C[background]}" 25
@@ -230,6 +259,9 @@ if command -v kitty >/dev/null 2>&1; then
   render kitty.conf.tpl kitty.conf
   pkill -USR1 -x kitty >/dev/null 2>&1 || true
 fi
+if command -v nvim >/dev/null 2>&1; then
+  render neovim.lua.tpl neovim.lua
+fi
 if command -v btop >/dev/null 2>&1; then
   render btop.theme.tpl btop.theme
   pkill -USR2 -x btop >/dev/null 2>&1 || true
@@ -240,6 +272,18 @@ if command -v tmux >/dev/null 2>&1; then
   if tmux list-sessions >/dev/null 2>&1; then
     tmux source-file "$STATE/tmux.conf" >/dev/null 2>&1 || true
   fi
+fi
+
+# GNOME's colour scheme, which GTK 3 and 4 apps (Files, GNOME apps) and browsers follow. Needs the
+# session bus, so it is skipped from anywhere without one (an install, a chroot).
+if [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] && command -v gsettings >/dev/null 2>&1; then
+  if [[ $mode == light ]]; then
+    scheme=prefer-light gtk=Adwaita
+  else
+    scheme=prefer-dark gtk=Adwaita-dark
+  fi
+  gsettings set org.gnome.desktop.interface color-scheme "$scheme" >/dev/null 2>&1 || true
+  gsettings set org.gnome.desktop.interface gtk-theme "$gtk" >/dev/null 2>&1 || true
 fi
 
 # theme_backgrounds <name>: the stills for a theme, from the user's folder and the repo.
