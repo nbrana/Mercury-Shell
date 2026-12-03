@@ -12,7 +12,7 @@ import "DockModel.js" as Model
 // ids), the running windows on this monitor grouped by app id, then minimised windows (niri
 // workspace "minimized").
 // Config: dock.position (top|bottom|left|right), dock.visibility (always|first-app|hidden|off;
-// hidden shows a thin edge strip that opens the dock on hover), dock.backdrop, dock.pinned.
+// hidden slides the dock off its edge until the pointer reaches it; see "Auto-hide" below), dock.backdrop, dock.pinned.
 // Mouse: left click focuses the next window of a running app, restores a minimised one, or
 // launches a pinned app that is not running (the icon pulses). Right click opens the item's
 // menu. Middle click minimises (or restores). Drag a pinned icon along the dock to reorder the
@@ -39,13 +39,16 @@ Scope {
     readonly property var pinnedList: Model.pinnedIds(Config.get("dock.pinned", []))
     readonly property bool minimizedReady: Model.hasNamedWorkspace(Niri.workspaces, Model.MINIMIZED_WORKSPACE)
     readonly property int pad: Theme.radius
-    // The gap between the card and the screen edge, kept inside the window: the window itself
-    // always touches the edge, so a pointer resting there stays over it as the dock opens
-    // (a margin outside the window would make the dock lose hover, close and flash).
-    // None while collapsed, so the strip sits on the edge.
-    readonly property int edgeMargin: root.collapsed ? 0 : root.pad
+    // The gap between the card and the screen edge, inside the window.
+    readonly property int edgeMargin: root.pad
     readonly property int gap: Theme.radius / 2
-    readonly property int sliver: 4
+    // Auto-hide, after Omarchy's dock (plugins/dock/DockWindow.qml). The window never resizes
+    // or moves: it spans the dock's edge, a little deeper than the card, and an input mask
+    // limits it to what is on screen. Hiding slides the card past the edge (`tuck`). A hidden
+    // dock leaves a thin hover strip along the edge; revealed, the zone reaches around the card
+    // by `reach`, and a short timer keeps the dock out across the gaps between its parts.
+    readonly property int reach: Math.round((root.cell + root.gap) / 2)
+    readonly property int stripDepth: (root.gap + 2) * 2
     readonly property int cell: Theme.barHeight + Theme.radius
     readonly property int step: root.cell + Math.round(root.pad / 2)
     readonly property int menuWidth: UiStyle.space(190)
@@ -53,6 +56,8 @@ Scope {
 
     property bool shown: true
     property bool revealed: false
+    // A dock that has just moved to another edge stays out a moment, so it is seen to arrive.
+    property bool holdOpen: false
     property string pulseKey: ""
     // Drag state. dragIndex is the pinned icon being reordered (-1 for none).
     property int dragIndex: -1
@@ -75,39 +80,84 @@ Scope {
     readonly property bool menuMinimizedOnly: !!root.menuItem && root.menuItem.windows.length > 0 && !root.menuLive
     readonly property bool dragging: root.dragIndex >= 0 || root.movingDock
     readonly property int runningHere: root.countRunning()
-    readonly property bool collapsed: root.dockVisibility === "hidden" && !root.revealed && !root.menuOpen && !root.dragging
+    readonly property bool autohide: root.dockVisibility === "hidden"
+    readonly property bool collapsed: root.autohide && !root.revealed && !root.menuOpen && !root.dragging && !root.holdOpen
     readonly property bool wantVisible: root.shown && root.dockVisibility !== "off"
         && (root.dockVisibility !== "first-app" || root.runningHere > 0)
     // Room the open menu needs beyond the card, on the side toward the screen's middle.
-    readonly property int menuExtent: root.menuOpen && !root.collapsed
+    readonly property int menuExtent: root.menuOpen
         ? (root.vertical ? root.menuWidth : menuBox.height) + root.gap : 0
+    // How deep the window is, across its edge: the margin, the card, then room for the open
+    // menu or the hover zone, whichever is more.
+    readonly property int thickness: root.edgeMargin + (root.vertical ? card.width : card.height)
+        + Math.max(root.menuExtent, root.reach)
 
     screen: root.modelData
     visible: root.wantVisible
     color: "transparent"
-    anchors.bottom: root.dockPosition === "bottom"
-    anchors.top: root.dockPosition === "top"
-    anchors.left: root.dockPosition === "left"
-    anchors.right: root.dockPosition === "right"
+    anchors.top: root.dockPosition !== "bottom"
+    anchors.bottom: root.dockPosition !== "top"
+    anchors.left: root.dockPosition !== "right"
+    anchors.right: root.dockPosition !== "left"
     exclusiveZone: 0
-    implicitWidth: root.vertical
-        ? (root.collapsed ? root.sliver : card.width + root.menuExtent + root.edgeMargin)
-        : Math.max(card.width, root.menuOpen ? root.menuWidth : 0)
-    implicitHeight: root.vertical
-        ? Math.max(card.height, root.menuOpen ? menuBox.height : 0)
-        : (root.collapsed ? root.sliver : card.height + root.menuExtent + root.edgeMargin)
+    implicitWidth: root.vertical ? root.thickness : 0
+    implicitHeight: root.vertical ? 0 : root.thickness
+    // Only what is drawn takes the pointer: the card, an open menu, and the hover zone.
+    mask: Region {
+      item: root.collapsed ? null : card
+
+      Region { item: root.autohide ? edgeTrigger : null }
+      Region { item: menuBox.visible ? menuBox : null }
+    }
+    onAutohideChanged: root.revealed = false
     WlrLayershell.namespace: "mercury-dock"
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
-    // The whole window: hover reveals a hidden dock. Hover handlers are passive, so the icons
-    // inside still get their clicks.
+    Timer {
+      id: hideTimer
+      // Long enough to cross a gap between the edge and the icons, no longer.
+      interval: 150
+      onTriggered: {
+        if (!bodyHover.hovered && !edgeHover.hovered && !root.menuOpen && !root.dragging && !root.holdOpen) root.revealed = false
+      }
+    }
+
+    Timer {
+      id: holdTimer
+      interval: 1000
+      onTriggered: {
+        root.holdOpen = false
+        if (root.autohide) hideTimer.restart()
+      }
+    }
+
+    function holdOpenBriefly() {
+      root.holdOpen = true
+      holdTimer.restart()
+    }
+
+    // The zone that brings a hidden dock back and keeps it out. Hidden, it is a strip along the
+    // screen edge, running past both ends of the card so a pointer aimed at the last icon still
+    // lands in it. Out, it reaches around the card, so a pointer straying just off the icons does
+    // not send the dock away.
     Item {
-      id: holder
-      anchors.fill: parent
+      id: edgeTrigger
+
+      readonly property int depth: root.collapsed ? root.stripDepth : root.thickness
+      readonly property int length: (root.vertical ? card.height : card.width) + root.reach * 2
+
+      x: root.vertical ? (root.dockPosition === "left" ? 0 : root.width - depth) : (root.width - length) / 2
+      y: root.vertical ? (root.height - length) / 2 : (root.dockPosition === "top" ? 0 : root.height - depth)
+      width: root.vertical ? depth : length
+      height: root.vertical ? length : depth
 
       HoverHandler {
-        onHoveredChanged: root.revealed = hovered
+        id: edgeHover
+        onHoveredChanged: {
+          if (hovered) root.revealed = true
+          else hideTimer.restart()
+        }
       }
     }
 
@@ -351,17 +401,14 @@ Scope {
       if (key && to >= 0 && to !== from) Config.set("dock.pinned", Model.orderWithKeyAt(root.pinnedList, key, to))
     }
 
-    // Moving the dock: window coordinates to screen coordinates. The dock sits at its edge,
-    // centred across it, with its margin in between.
+    // Moving the dock: window coordinates to screen coordinates. The window spans its edge.
     function screenPoint(p) {
       let sw = root.modelData.width
       let sh = root.modelData.height
-      let x = (sw - root.width) / 2
-      let y = (sh - root.height) / 2
-      if (root.dockPosition === "left") x = 0
-      else if (root.dockPosition === "right") x = sw - root.width
-      else if (root.dockPosition === "top") y = 0
-      else y = sh - root.height
+      let x = 0
+      let y = 0
+      if (root.dockPosition === "right") x = sw - root.width
+      else if (root.dockPosition === "bottom") y = sh - root.height
       return Qt.point(x + p.x, y + p.y)
     }
 
@@ -375,7 +422,10 @@ Scope {
       let edge = root.moveEdge
       root.movingDock = false
       root.moveEdge = ""
-      if (edge && edge !== root.dockPosition) Config.set("dock.position", edge)
+      if (edge && edge !== root.dockPosition) {
+        root.holdOpenBriefly()
+        Config.set("dock.position", edge)
+      }
     }
 
     Timer {
@@ -391,12 +441,29 @@ Scope {
       border.color: root.backdrop ? Theme.surface : "transparent"
       border.width: 1
       radius: Theme.radius
-      visible: !root.collapsed
+      // How far the card is slid past its edge. Hiding is a little quicker than returning.
+      property real tuck: root.collapsed ? root.thickness : 0
+      Behavior on tuck {
+        NumberAnimation {
+          duration: UiStyle.duration(root.collapsed ? 156 : 180)
+          easing.type: Easing.OutCubic
+        }
+      }
+      visible: card.tuck < root.thickness - root.reach
       opacity: root.movingDock ? 0.5 : 1
       width: grid.width + 2 * root.pad
       height: grid.height + 2 * root.pad
-      x: root.vertical ? (root.dockPosition === "right" ? root.width - card.width - root.edgeMargin : root.edgeMargin) : (root.width - card.width) / 2
-      y: root.vertical ? (root.height - card.height) / 2 : (root.dockPosition === "bottom" ? root.height - card.height - root.edgeMargin : root.edgeMargin)
+      x: root.vertical
+          ? (root.dockPosition === "right" ? root.width - card.width - root.edgeMargin + card.tuck : root.edgeMargin - card.tuck)
+          : Math.round((root.width - card.width) / 2)
+      y: root.vertical
+          ? Math.round((root.height - card.height) / 2)
+          : (root.dockPosition === "bottom" ? root.height - card.height - root.edgeMargin + card.tuck : root.edgeMargin - card.tuck)
+
+      HoverHandler {
+        id: bodyHover
+        onHoveredChanged: if (!hovered && root.autohide) hideTimer.restart()
+      }
 
       MouseArea {
         id: moveArea
