@@ -13,6 +13,7 @@ import "drag"
 // plugins/bar/Bar.qml and BarModel.js.
 //   bar.position    top | bottom | left | right
 //   bar.background  none (clear) | glassy (translucent, blurred by niri) | opaque
+//   bar.mist        true (default) | false: a soft haze behind a clear bar for contrast
 //   bar.layout      sections left, centerBegin, center, centerEnd, right, tray. Each is a
 //                   list of entries { id, ...settings } (a bare id string also works). The
 //                   center box is centred on the bar and centerBegin / centerEnd hang off
@@ -427,6 +428,46 @@ Scope {
       WlrLayershell.namespace: "mercury-bar-glass"
       WlrLayershell.layer: WlrLayer.Bottom
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    }
+  }
+
+  // --- mist behind a clear bar ----------------------------------------------------
+  // A soft Theme.background haze along the bar's edge, so text stays readable over a bright
+  // wallpaper. Only with the clear background and Config "bar.mist" (default true). It sits on
+  // the Bottom layer, so it softens the wallpaper and never windows, and ignores input.
+  readonly property bool mistWanted: root.background === "none" && !root.hidden
+    && Config.get("bar.mist", true) !== false
+  property real mistLevel: root.mistWanted ? 1 : 0
+  Behavior on mistLevel { NumberAnimation { duration: UiStyle.duration(200); easing.type: Easing.OutCubic } }
+
+  Variants {
+    model: root.mistWanted || root.mistLevel > 0 ? Quickshell.screens : []
+
+    delegate: PanelWindow {
+      required property var modelData
+
+      screen: modelData
+      anchors {
+        top: root.position === "top" || root.vertical
+        bottom: root.position === "bottom" || root.vertical
+        left: root.position === "left" || !root.vertical
+        right: root.position === "right" || !root.vertical
+      }
+      implicitWidth: root.vertical ? Math.round(root.thickness * 1.5) : 0
+      implicitHeight: root.vertical ? 0 : Math.round(root.thickness * 1.5)
+      exclusionMode: ExclusionMode.Ignore
+      color: "transparent"
+      mask: Region {}
+      WlrLayershell.namespace: "mercury-bar-mist"
+      WlrLayershell.layer: WlrLayer.Bottom
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+      EdgeMist {
+        anchors.fill: parent
+        opacity: root.mistLevel
+        tint: Theme.background
+        edge: root.position
+      }
     }
   }
 

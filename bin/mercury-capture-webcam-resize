@@ -24,7 +24,7 @@ esac
 
 windows=$(niri msg -j windows 2>/dev/null) || exit 0
 read -r id width ws < <(jq -r --arg a "$APP" \
-  'first(.[] | select(.app_id == $a)) // empty | [.id, (.layout.window_size[0] // 0), .workspace_id] | @tsv' <<<"$windows")
+  'first(.[] | select(.app_id == $a)) // empty | [.id, (.layout.window_size[0] // 0), .workspace_id] | @tsv' <<<"$windows") || true
 [[ -n ${id:-} && ${width:-0} -gt 0 ]] || exit 0
 
 out=$(niri msg -j workspaces | jq -r --argjson w "$ws" '.[] | select(.id == $w) | .output')
