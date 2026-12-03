@@ -136,6 +136,7 @@ Cross-area contracts:
   - `height`: horizontal thickness. `verticalWidth`: vertical thickness, default height + 4.
   - `position`: `top` | `bottom` | `left` | `right`.
   - `background`: `none` | `glassy` | `opaque`.
+  - `mist`: true (default) puts a soft Theme.background haze behind a `none` bar, for contrast over bright wallpapers.
   - `layout`: the sections below.
 - `bar.layout`: sections `left`, `centerBegin`, `center`, `centerEnd`, `right` and `tray`.
   - Each section is a list of `{ "id": "...", ...settings }`. A bare id string still works.
@@ -345,7 +346,7 @@ Wraps `mercury-update-check --count`. It checks at start, every 6 h, and when
 - Recording: `active`, `starting`, `stopping`, `start(mode)` where mode is `screen` or
   `region`, and `stop()`.
 
-### ReminderStore (F), ClipHistory (E), Apps (F)
+### ReminderStore (F; `summarize()` sends the pending ones as a notification), ClipHistory (E), Apps (F)
 - ReminderStore: `items`, `count`, `add(text, whenIso)`, `remove(id)`, `clear()`.
 - ClipHistory: `entries` (newest first), `copy(id, done)`, `remove(id, done)`, `clear()`.
 - Apps: `entries`, `search(text)`, `iconSource(entry)`, `launch(entry)`.
@@ -452,7 +453,9 @@ only these. The live smoke test (`ipc-smoke.sh`) calls the safe subset.
 | `dock` | `Overlays/Dock.qml` | `toggle`, `show`, `hide`, `status`, `position <edge>`, `visibility <v>`, `pin <id>`, `unpin <id>`, `minimize`, `apps`, `grid` |
 | `clipboard` | `Overlays/Clipboard.qml` | `toggle` |
 | `emoji` | `Overlays/Emoji.qml` | `toggle` |
-| `reminders` | `Overlays/Reminders.qml` | `toggle` |
+| `reminders` | `Overlays/Reminders.qml` | `toggle`, `pending` (pending reminders as one notification), `clear` |
+| `fingerprint` | `Overlays/Fingerprint.qml` | `open`, `close`, `demo`, `demoFail` (full-screen setup panel; root runs `/usr/local/libexec/mercury/mercury-fingerprint-enroll`, installed by `mercury-security-fingerprint setup`) |
+| `cover` | `Overlays/Cover.qml` | `capture`, `release` (theme-switch still, called by `mercury-theme-set`), `startup` (replays the once-per-login startup cover) |
 | `imagepicker` | `Overlays/ImagePicker.qml` | `open <dir> <resultFile>`, `openList <listFile> <resultFile>`, `backgrounds`, `themes`, `close` |
 | `background` | `Overlays/Background.qml` | `set <path>`, `setInstant <path>`, `transition <from> <to>`, `next`, `switcher`, `themes`, `current`, `refresh` |
 | `capture` | `Overlays/Capture.qml` | `screenshot <screen\|window\|region>`, `record`, `openMenu` |
