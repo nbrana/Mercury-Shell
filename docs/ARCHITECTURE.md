@@ -500,8 +500,11 @@ to a list, check it with `pacman -Si`, and rerun `archinstall/make-config.sh`.
 
 App theming: `bin/mercury-theme-set` renders `themes/templates/*.tpl` from the theme's
 `colors.toml` into `~/.config/mercury/theme/`, for the programs installed: Ghostty, foot,
-Alacritty, kitty, tmux, btop, Neovim (read at start; `dotfiles/config/nvim/lua/plugins/mercury-theme.lua`)
-and niri. Ghostty, kitty, btop and tmux reload at once; foot and Alacritty on the next window.
+Alacritty, kitty, tmux, btop, Helix (linked into `~/.config/helix/themes/` as `mercury`; its
+`dotfiles/config/helix/config.toml` selects it), Obsidian (`bin/mercury-theme-set-obsidian` copies the
+stylesheet into each vault as the Mercury theme and selects it where none is chosen), Neovim (read
+at start; `dotfiles/config/nvim/lua/plugins/mercury-theme.lua`) and niri. Ghostty, kitty, btop, tmux,
+Helix and Obsidian update at once; foot and Alacritty on the next window.
 It also sets GNOME's colour scheme (dark or light, from the theme's `mode` or its background),
 which GTK apps and browsers follow. Each app's own config includes its generated file:
 `dotfiles/config/ghostty/config` does it with `config-file = ?~/.config/mercury/theme/ghostty.conf`.

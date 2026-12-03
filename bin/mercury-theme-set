@@ -5,9 +5,11 @@
 #   colors.json  the shell palette (keys of shell/Commons/Theme.qml), plus fontFamily and
 #                iconFamily once a font is set
 #   niri.kdl     focus ring and border colours, for niri's config to include
-#   ghostty.conf, foot.ini, alacritty.toml, kitty.conf, tmux.conf, btop.theme, neovim.lua
-#                only for the programs installed (Ghostty, kitty, btop and tmux are applied to
-#                running instances; Neovim reads its file at start)
+#   ghostty.conf, foot.ini, alacritty.toml, kitty.conf, tmux.conf, btop.theme, neovim.lua,
+#   helix.toml, obsidian.css
+#                only for the programs installed (Ghostty, kitty, btop, tmux and Helix are
+#                applied to running instances; Neovim reads its file at start; the Obsidian
+#                stylesheet is copied into each vault by mercury-theme-set-obsidian)
 # It also sets GNOME's colour scheme (dark or light, from the theme's `mode` or its background),
 # which GTK apps such as Files and browsers follow.
 #   background   the theme's first still, when the theme changes
@@ -261,6 +263,17 @@ if command -v kitty >/dev/null 2>&1; then
 fi
 if command -v nvim >/dev/null 2>&1; then
   render neovim.lua.tpl neovim.lua
+fi
+if command -v helix >/dev/null 2>&1 || command -v hx >/dev/null 2>&1; then
+  render helix.toml.tpl helix.toml
+  # Helix finds themes in its own folder: link the generated one there as "mercury".
+  mkdir -p -- "$HOME/.config/helix/themes"
+  ln -sfn -- "$STATE/helix.toml" "$HOME/.config/helix/themes/mercury.toml"
+  pkill -USR1 -x helix >/dev/null 2>&1 || true
+fi
+if command -v obsidian >/dev/null 2>&1; then
+  render obsidian.css.tpl obsidian.css
+  "$BIN_DIR/mercury-theme-set-obsidian" || true
 fi
 if command -v btop >/dev/null 2>&1; then
   render btop.theme.tpl btop.theme
