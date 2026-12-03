@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Session and power actions for the System menu (port of omarchy-system and friends):
+#   about          system information (fastfetch) in a terminal, with the branding logo
+#                  ~/.config/mercury/branding/about.txt when it exists
+#   screensaver    show the screensaver now (idle IPC)
+#   lock           lock the session (lock IPC)
+#   logout         close every window, then quit niri (niri msg action quit -s)
+#   suspend | hibernate
+#   reboot | firmware | shutdown
+#                  close every window first so apps can save, then ask systemd-logind.
+#                  firmware reboots into the UEFI setup.
+#   can-suspend | can-hibernate
+#                  exit 0 when logind allows it and no sleep override is set (read-only)
+# Usage: mercury-system [--dry-run] <action>
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-system [--dry-run] about|screensaver|lock|logout|suspend|hibernate|reboot|firmware|shutdown|can-suspend|can-hibernate" >&2
+  exit 2
+}
+
+dry_run=0
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=1
+  shift
+fi
+(($# == 1)) || usage
+
+run() {
+  if ((dry_run)); then
+    printf 'would run:'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+ipc() {
+  run qs -c mercury ipc call "$@"
+}
+
+# logind's CanSuspend/CanHibernate answer yes, no, challenge or na.
+logind_can() {
+  local value
+  value=$(busctl call org.freedesktop.login1 /org/freedesktop/login1 \
+    org.freedesktop.login1.Manager "$1" 2>/dev/null || true)
+  value=${value#s \"}
+  value=${value%\"}
+  [[ $value == yes || $value == challenge ]]
+}
+
+sleep_overridden() {
+  compgen -G "/etc/systemd/sleep.conf.d/*sleep-disabled*.conf" >/dev/null
+}
+
+# Hibernation also needs swap at least as large as the memory in use.
+hibernate_possible() {
+  logind_can CanHibernate || return 1
+  local swap mem
+  swap=$(awk '/^SwapTotal:/ { print $2 }' /proc/meminfo)
+  mem=$(awk '/^MemTotal:/ { t = $2 } /^MemAvailable:/ { a = $2 } END { print t - a }' /proc/meminfo)
+  ((${swap:-0} > 0 && ${swap:-0} >= ${mem:-0}))
+}
+
+# Gives apps the normal close request (they may ask to save), then waits briefly.
+close_windows() {
+  command -v niri >/dev/null 2>&1 || return 0
+  if ((dry_run)); then
+    echo "would close every window through niri"
+    return 0
+  fi
+  local ids id
+  ids=$(niri msg -j windows 2>/dev/null | jq -r '.[].id' 2>/dev/null || true)
+  for id in $ids; do
+    niri msg action close-window --id "$id" >/dev/null 2>&1 || true
+  done
+  for _ in {1..20}; do
+    [[ -z $(niri msg -j windows 2>/dev/null | jq -r '.[].id' 2>/dev/null) ]] && break
+    sleep 0.25
+  done
+}
+
+about() {
+  local logo="$HOME/.config/mercury/branding/about.txt"
+  local cmd=(fastfetch)
+  if ! command -v fastfetch >/dev/null 2>&1; then
+    cmd=(bash -c 'echo "fastfetch is not installed: mercury-pkg-add fastfetch"; echo; uname -a; cat /etc/os-release 2>/dev/null | head -3')
+  elif [[ -s $logo ]]; then
+    cmd=(fastfetch --logo "$logo" --logo-type file)
+  fi
+  run xdg-terminal-exec --app-id=mercury-about --title=About -- bash -c '"$@"; read -rsn1' bash "${cmd[@]}"
+}
+
+case $1 in
+  about) about ;;
+  screensaver) ipc idle screensaver ;;
+  lock) ipc lock lock ;;
+  logout)
+    close_windows
+    run niri msg action quit -s
+    ;;
+  suspend) run systemctl suspend ;;
+  hibernate) run systemctl hibernate ;;
+  reboot)
+    close_windows
+    run systemctl reboot
+    ;;
+  firmware)
+    close_windows
+    run systemctl reboot --firmware-setup
+    ;;
+  shutdown)
+    close_windows
+    run systemctl poweroff
+    ;;
+  can-suspend) logind_can CanSuspend && ! sleep_overridden ;;
+  can-hibernate) hibernate_possible && ! sleep_overridden ;;
+  *) usage ;;
+esac

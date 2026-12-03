@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Remove packages with their unneeded dependencies: sudo pacman -Rns. Names that are not installed
+# are skipped, so a remove row can list every package a feature might have pulled in.
+# Meant to run in a terminal (menu rows use terminal: true).
+# Usage: mercury-pkg-drop [--dry-run] [--noconfirm] <package>...
+# Exit: 0 removed (or nothing to do), 1 pacman failed, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-pkg-drop [--dry-run] [--noconfirm] <package>..." >&2
+  exit 2
+}
+
+dry_run=0
+confirm=()
+pkgs=()
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    --noconfirm) confirm=(--noconfirm) ;;
+    -*) usage ;;
+    *)
+      [[ $arg =~ ^[A-Za-z0-9@._+-]+$ ]] || { echo "mercury-pkg-drop: invalid package name: $arg" >&2; exit 2; }
+      pkgs+=("$arg")
+      ;;
+  esac
+done
+(( ${#pkgs[@]} > 0 )) || usage
+
+installed=()
+for p in "${pkgs[@]}"; do
+  pacman -Q -- "$p" >/dev/null 2>&1 && installed+=("$p")
+done
+
+if (( ${#installed[@]} == 0 )); then
+  echo "Not installed: ${pkgs[*]}"
+  exit 0
+fi
+
+if (( dry_run )); then
+  echo "would run: sudo pacman -Rns ${confirm[*]} ${installed[*]}"
+  exit 0
+fi
+
+echo "Removing: ${installed[*]}"
+sudo pacman -Rns "${confirm[@]}" -- "${installed[@]}"

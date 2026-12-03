@@ -5,7 +5,9 @@
 #   c. niri: ~/.config/mercury/niri/mercury.kdl -> niri/mercury.kdl, and one include line
 #      for it at the end of ~/.config/niri/config.kdl. niri's default config starts waybar;
 #      that line is commented out, since Mercury Shell is the bar.
-#   d. ~/.config/mercury/{theme,niri} and ~/.local/state/mercury
+#      Empty generated includes ~/.config/mercury/niri/{outputs,animations,gaps,windows,input}.kdl
+#      are created when missing; existing ones are left alone.
+#   d. ~/.config/mercury/{theme,niri} and ~/.local/state/mercury/{toggles,battery}
 #   e. ~/.config/environment.d/50-mercury.conf: ~/.local/bin on PATH for the desktop session
 #   f. wallpapers: git lfs pull, when the checkout holds LFS pointer files instead of images
 #   g. theme: mercury-theme-set catppuccin, only when no theme has been set yet
@@ -175,6 +177,9 @@ ensure_file "$MERC/niri/animations.kdl" "$(printf '%s\n' \
   '    on' \
   '}')"
 ensure_file "$MERC/niri/outputs.kdl" '// Mercury: monitor settings. Written by mercury-monitor-set; empty means niri defaults.'
+ensure_file "$MERC/niri/gaps.kdl" '// Mercury: window gaps. Written by the Appearance menu; empty means the mercury.kdl values.'
+ensure_file "$MERC/niri/windows.kdl" '// Mercury: window corners and opacity. Written by the Appearance menu; empty means none.'
+ensure_file "$MERC/niri/input.kdl" '// Mercury: keyboard layouts and input options. Written by the Setup menu; empty means the mercury.kdl values.'
 
 if [[ -f $CFG ]] && grep -qxF -- "$INCLUDE" "$CFG"; then
   say "  ok: $CFG already includes Mercury"
@@ -202,8 +207,8 @@ if [[ -f $CFG ]] && grep -qxF -- "$WAYBAR_LINE" "$CFG"; then
   fi
 fi
 
-say "d. State directory"
-act mkdir -p -- "$HOME/.local/state/mercury"
+say "d. State directories"
+act mkdir -p -- "$HOME/.local/state/mercury/toggles" "$HOME/.local/state/mercury/battery"
 
 # The niri binds run mercury-* by name, and a session started from a login manager does not
 # read ~/.bashrc. systemd reads environment.d when the user session starts, so this takes

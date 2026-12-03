@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# Print the active network connection for the shell (Services/Network.qml) and scripts.
+# Read-only: it only queries ip, /sys, nmcli and (when installed) iw, and pings.
+#
+# Usage: mercury-network-status [--verbose]
+#   (no args)   one line, tab separated: kind label signal frequency
+#               kind is wifi | ethernet | disconnected; signal is 0-100 (Wi-Fi only).
+#   --verbose   key<TAB>value lines for the route's interface: iface, ip, prefix,
+#               gateway, rx_bytes, tx_bytes, type (wifi|ethernet), then ssid, signal_dbm,
+#               freq, bitrate (Wi-Fi, needs iw) or speed, duplex (Ethernet), then one
+#               router_ping_ms and internet_ping_ms sample (empty when lost).
+set -euo pipefail
+
+internet_probe=1.1.1.1
+
+usage() {
+  echo "Usage: mercury-network-status [--verbose]" >&2
+  exit 2
+}
+
+verbose=false
+case "${1:-}" in
+  "") ;;
+  --verbose) verbose=true ;;
+  -h | --help) echo "Usage: mercury-network-status [--verbose]"; exit 0 ;;
+  *) usage ;;
+esac
+(( $# <= 1 )) || usage
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+# iwd's view of a station, for machines where iwd (not NetworkManager) runs Wi-Fi.
+# Prints "Property<TAB>Value" lines from `iwctl station <dev> show`.
+iwd_station() {
+  have iwctl || return 0
+  iwctl station "$1" show 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' |
+    awk 'NR > 4 && NF >= 2 {
+      line = $0; sub(/^[ \t]*\*?[ \t]*/, "", line); sub(/[ \t]+$/, "", line)
+      n = split(line, w, /  +/); if (n >= 2) { v = w[2]; for (i = 3; i <= n; i++) v = v "  " w[i]; print w[1] "\t" v }
+    }' || true
+}
+
+iwd_get() { awk -F'\t' -v k="$2" '$1 == k { print $2; exit }' <<<"$1"; }
+
+route_device() {
+  ip route get "$internet_probe" 2>/dev/null |
+    awk '{ for (i = 1; i <= NF; i++) if ($i == "dev") { print $(i + 1); exit } }' || true
+}
+
+print_status() {
+  local device nm state ssid signal freq
+  device=$(route_device)
+
+  if [[ -z $device ]]; then
+    printf 'disconnected\t\t\t\n'
+    return
+  fi
+
+  if [[ ! -d /sys/class/net/$device/wireless ]]; then
+    printf 'ethernet\t%s\t\t\n' "$device"
+    return
+  fi
+
+  nm=$(LC_ALL=C nmcli -t -f GENERAL.STATE,GENERAL.CONNECTION dev show "$device" 2>/dev/null || true)
+  state=$(awk -F: '$1 == "GENERAL.STATE" { print $2; exit }' <<<"$nm")
+  ssid=$(awk -F: '$1 == "GENERAL.CONNECTION" { sub(/^[^:]*:/, ""); print; exit }' <<<"$nm")
+  signal=$(nmcli -t -f IN-USE,SIGNAL dev wifi list ifname "$device" --rescan no 2>/dev/null |
+    awk -F: '$1 == "*" { print $2; exit }' || true)
+  freq=""
+  if have iw; then
+    freq=$(iw dev "$device" link 2>/dev/null | awk '/freq:/ { print $2; exit }' || true)
+  fi
+  if [[ -z $freq ]]; then
+    freq=$(nmcli -t -f IN-USE,FREQ dev wifi list ifname "$device" --rescan no 2>/dev/null |
+      awk -F: '$1 == "*" { print $2 + 0; exit }' || true)
+  fi
+
+  if [[ $state != 100* ]]; then
+    local iwd
+    iwd=$(iwd_station "$device")
+    if [[ $(iwd_get "$iwd" State) == connected ]]; then
+      # iwd reports RSSI in dBm; map -100..-50 dBm onto 0..100 like NetworkManager's scans.
+      signal=$(iwd_get "$iwd" RSSI | awk '{ v = 2 * ($1 + 100); if (v < 0) v = 0; if (v > 100) v = 100; if ($1 != "") print int(v) }')
+      printf 'wifi\t%s\t%s\t%s\n' "$(iwd_get "$iwd" "Connected network")" "$signal" "$(iwd_get "$iwd" Frequency)"
+      return
+    fi
+    printf 'disconnected\t\t\t\n'
+    return
+  fi
+
+  printf 'wifi\t%s\t%s\t%s\n' "${ssid:-$device}" "$signal" "$freq"
+}
+
+ping_latency_ms() {
+  LC_ALL=C ping -n -c 1 -W 1 "$1" 2>/dev/null |
+    awk -F'time[=<]' '/time[=<]/ { split($2, parts, " "); print parts[1]; exit }' || true
+}
+
+print_ping_samples() {
+  local gateway=$1 tmpdir router_pid="" internet_pid=""
+  have ping || return 0
+  tmpdir=$(mktemp -d)
+  # shellcheck disable=SC2064 # expand now: the directory is fixed for this run
+  trap "rm -rf '$tmpdir'" EXIT
+
+  if [[ -n $gateway ]]; then
+    ping_latency_ms "$gateway" >"$tmpdir/router" &
+    router_pid=$!
+  fi
+  ping_latency_ms "$internet_probe" >"$tmpdir/internet" &
+  internet_pid=$!
+
+  if [[ -n $router_pid ]]; then
+    wait "$router_pid" || true
+    printf 'router_ping_ms\t%s\n' "$(cat "$tmpdir/router")"
+  fi
+  wait "$internet_pid" || true
+  printf 'internet_ping_ms\t%s\n' "$(cat "$tmpdir/internet")"
+}
+
+print_verbose() {
+  local route_json iface gw src prefix link nm_freq
+  route_json=$(ip -j route get "$internet_probe" 2>/dev/null || true)
+  [[ -n $route_json ]] || return 0
+
+  iface=$(jq -r '.[0].dev // ""' <<<"$route_json" 2>/dev/null || true)
+  gw=$(jq -r '.[0].gateway // ""' <<<"$route_json" 2>/dev/null || true)
+  src=$(jq -r '.[0].prefsrc // ""' <<<"$route_json" 2>/dev/null || true)
+  [[ -n $iface ]] || return 0
+
+  prefix=$(ip -j addr show "$iface" 2>/dev/null |
+    jq -r '.[0].addr_info[]? | select(.family == "inet") | .prefixlen // ""' 2>/dev/null | head -n 1 || true)
+
+  printf 'iface\t%s\n' "$iface"
+  printf 'ip\t%s\n' "$src"
+  printf 'prefix\t%s\n' "$prefix"
+  printf 'gateway\t%s\n' "$gw"
+
+  local stats=/sys/class/net/$iface/statistics
+  [[ -r $stats/rx_bytes ]] && printf 'rx_bytes\t%s\n' "$(<"$stats/rx_bytes")"
+  [[ -r $stats/tx_bytes ]] && printf 'tx_bytes\t%s\n' "$(<"$stats/tx_bytes")"
+
+  if [[ -d /sys/class/net/$iface/wireless ]]; then
+    printf 'type\twifi\n'
+    link=""
+    have iw && link=$(iw dev "$iface" link 2>/dev/null || true)
+    if [[ -n $link ]]; then
+      printf 'ssid\t%s\n' "$(awk '/SSID:/ { sub(/.*SSID: /, ""); print; exit }' <<<"$link")"
+      printf 'signal_dbm\t%s\n' "$(awk '/signal:/ { print $2; exit }' <<<"$link")"
+      printf 'freq\t%s\n' "$(awk '/freq:/ { print $2; exit }' <<<"$link")"
+      printf 'bitrate\t%s %s\n' "$(awk '/tx bitrate:/ { print $3; exit }' <<<"$link")" \
+        "$(awk '/tx bitrate:/ { print $4; exit }' <<<"$link")"
+    else
+      local iwd nm_ssid
+      iwd=$(iwd_station "$iface")
+      if [[ $(iwd_get "$iwd" State) == connected ]]; then
+        # iwd runs this radio.
+        printf 'ssid\t%s\n' "$(iwd_get "$iwd" "Connected network")"
+        printf 'signal_dbm\t%s\n' "$(iwd_get "$iwd" RSSI | awk '{ print $1 }')"
+        printf 'freq\t%s\n' "$(iwd_get "$iwd" Frequency)"
+        printf 'bitrate\t%s\n' "$(iwd_get "$iwd" TxBitrate | awk '{ if ($1 + 0 > 0) printf "%.1f MBit/s", $1 / 1000 }')"
+        printf 'manager\tiwd\n'
+      else
+        # Without iw, NetworkManager's scan cache still knows the in-use access point.
+        nm_ssid=$(nmcli -g GENERAL.CONNECTION dev show "$iface" 2>/dev/null | head -n 1 || true)
+        printf 'ssid\t%s\n' "$nm_ssid"
+        nm_freq=$(nmcli -t -f IN-USE,FREQ dev wifi list ifname "$iface" --rescan no 2>/dev/null |
+          awk -F: '$1 == "*" { print $2 + 0; exit }' || true)
+        printf 'freq\t%s\n' "$nm_freq"
+      fi
+    fi
+  else
+    printf 'type\tethernet\n'
+    [[ -r /sys/class/net/$iface/speed ]] && printf 'speed\t%s\n' "$(cat "/sys/class/net/$iface/speed" 2>/dev/null || true)"
+    [[ -r /sys/class/net/$iface/duplex ]] && printf 'duplex\t%s\n' "$(cat "/sys/class/net/$iface/duplex" 2>/dev/null || true)"
+  fi
+
+  print_ping_samples "$gw"
+}
+
+if [[ $verbose == true ]]; then
+  print_verbose
+else
+  print_status
+fi

@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# mercury-niri-window-width: remember the focused column's width and put it back later.
+# Port of omarchy-hyprland-window-width. Super+Alt+Home saves, Super+Home restores. Widths are
+# kept per app and workspace number in ~/.local/state/mercury/windows/.
+# Usage: mercury-niri-window-width save|restore
+set -euo pipefail
+
+DIR="${XDG_STATE_HOME:-$HOME/.local/state}/mercury/windows"
+
+usage() {
+  echo "Usage: mercury-niri-window-width save|restore" >&2
+  exit 2
+}
+
+(($# == 1)) || usage
+[[ $1 == save || $1 == restore ]] || usage
+
+for tool in niri jq; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "mercury-niri-window-width: needs $tool" >&2; exit 1; }
+done
+
+notify() {
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a Mercury -u low "$@" 2>/dev/null || true
+  fi
+  echo "$*"
+}
+
+win=$(niri msg -j focused-window)
+[[ $win != null ]] || { echo "mercury-niri-window-width: no focused window" >&2; exit 1; }
+if [[ $(jq -r '.is_floating' <<<"$win") == true ]]; then
+  notify "Window width" "Floating windows keep their own size."
+  exit 1
+fi
+
+app=$(jq -r '.app_id // .title // "window"' <<<"$win")
+ws_id=$(jq -r '.workspace_id' <<<"$win")
+ws=$(niri msg -j workspaces | jq -r --argjson id "$ws_id" '.[] | select(.id == $id) | .name // .idx')
+key="workspace-${ws}-${app}"
+key=${key//[^A-Za-z0-9._-]/_}
+file="$DIR/$key.width"
+
+if [[ $1 == save ]]; then
+  width=$(jq -r '.layout.tile_size[0] | floor' <<<"$win")
+  [[ $width =~ ^[0-9]+$ ]] || { echo "mercury-niri-window-width: no width for this window" >&2; exit 1; }
+  mkdir -p "$DIR"
+  printf '%s\n' "$width" >"$file"
+  notify "Saved the width of $app" "${width} px on workspace $ws. Super+Home puts it back."
+else
+  if [[ ! -f $file ]]; then
+    notify "No saved width for $app on workspace $ws" "Save one with Super+Alt+Home."
+    exit 1
+  fi
+  width=$(<"$file")
+  [[ $width =~ ^[0-9]+$ ]] || { echo "mercury-niri-window-width: bad saved width" >&2; exit 1; }
+  niri msg action set-column-width "$width" >/dev/null
+fi

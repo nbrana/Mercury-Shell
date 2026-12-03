@@ -3,12 +3,19 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs.Commons
 
-// Clipboard history on cliphist (Arch package `cliphist`). A `wl-paste --watch cliphist
-// store` process records every copy, text and images, for the session.
-//   entries      [{ id, preview, raw }] from `cliphist list`, newest first
+// Clipboard history on cliphist (Arch package `cliphist`). `wl-paste --watch
+// mercury-clipboard-store` records every copy, text and images, for the session. That
+// script skips copies the source marked as secret (x-kde-passwordManagerHint, as password
+// managers set) and offers the newest entry again when the app that owned the clipboard
+// exits, so a copy outlives its source.
+//   available    cliphist is installed (false: the overlay says to install it)
+//   entries      [{ id, preview, raw, image }] from `cliphist list`, newest first;
+//                image is the file type ("png", "jpeg", ...) for binary entries, else ""
 //   refresh()    reloads entries (the clipboard overlay calls it when it opens)
 //   copy(id, done)    puts entry `id` on the clipboard with wl-copy
+//   open(id, done)    writes entry `id` to a temporary file and opens it with xdg-open
 //   remove(id, done)  deletes entry `id`
 //   clear()           wipes the history
 // done(exitCode) is optional. cliphist input goes in as bash "$1" or on stdin, never
@@ -18,6 +25,8 @@ Singleton {
 
   // `raw` is the whole list line, which cliphist decode and delete read.
   property var entries: []
+  readonly property bool available: Util.has("cliphist")
+  readonly property string storeTool: Quickshell.shellDir + "/../bin/mercury-clipboard-store"
   property bool refreshAgain: false
   property var queue: []
   property var job: null
@@ -33,7 +42,10 @@ Singleton {
     var lines = String(text || "").split("\n")
     for (var i = 0; i < lines.length; i++) {
       var tab = lines[i].indexOf("\t")
-      if (tab > 0) rows.push({ id: lines[i].slice(0, tab), preview: lines[i].slice(tab + 1), raw: lines[i] })
+      if (tab <= 0) continue
+      var preview = lines[i].slice(tab + 1)
+      var binary = preview.match(/^\[\[ binary data .*?\b(png|jpe?g|webp|gif|bmp|tiff?|svg)\b/i)
+      rows.push({ id: lines[i].slice(0, tab), preview: preview, raw: lines[i], image: binary ? binary[1].toLowerCase() : "" })
     }
     return rows
   }
@@ -53,6 +65,22 @@ Singleton {
       return
     }
     root.enqueue(["bash", "-c", "printf '%s\\n' \"$1\" | cliphist decode | wl-copy", "_", row.raw], done)
+  }
+
+  // Opens the entry in its default app: images in the image viewer, text in the editor.
+  // The file lands in $XDG_RUNTIME_DIR/mercury/clipboard-open/, private to the user.
+  function open(id, done) {
+    var row = root.find(id)
+    if (!row) {
+      if (done) done(1)
+      return
+    }
+    var ext = row.image ? (row.image === "jpeg" ? "jpg" : row.image) : "txt"
+    root.enqueue(["bash", "-c",
+      "dir=\"${XDG_RUNTIME_DIR:-/tmp}/mercury/clipboard-open\"; mkdir -p -m 700 \"$dir\" || exit 1; " +
+      "f=$(mktemp \"$dir/clip-XXXXXX.$2\") || exit 1; " +
+      "printf '%s\\n' \"$1\" | cliphist decode >\"$f\" && setsid -f xdg-open \"$f\" >/dev/null 2>&1",
+      "_", row.raw, ext], done)
   }
 
   function remove(id, done) {
@@ -110,17 +138,19 @@ Singleton {
     }
   }
 
-  // Records every clipboard change. Restarted if it dies.
+  // Records every clipboard change through mercury-clipboard-store (see the top of this
+  // file). Restarted if it dies.
   Process {
     id: watcher
-    command: ["wl-paste", "--watch", "cliphist", "store"]
+    command: ["wl-paste", "--watch", root.storeTool]
     running: true
     onExited: restartTimer.restart()
   }
 
+  // Waits 5 s between restarts, so a missing wl-paste does not spin.
   Timer {
     id: restartTimer
-    interval: 1000
+    interval: 5000
     onTriggered: watcher.running = true
   }
 

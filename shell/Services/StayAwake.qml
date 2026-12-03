@@ -9,6 +9,9 @@ import qs.Commons
 // Stay awake: while `active`, the screen does not go idle. A 1x1 transparent layer
 // surface holds a Wayland idle inhibitor. niri honours it, and Idle's IdleMonitor
 // respects it too. State persists in ~/.local/state/mercury/stay-awake ("on" or "off").
+// IPC target `stayawake`: status (JSON {active}), toggle, enable, disable. Each change
+// returns the new state, "on" or "off". (`idle enable|disable|toggle` in Overlays/Idle
+// drives the same switch the other way round: idle disabled means stay awake on.)
 Singleton {
   id: root
 
@@ -67,5 +70,28 @@ Singleton {
   IdleInhibitor {
     window: inhibitSurface
     enabled: root.active
+  }
+
+  IpcHandler {
+    target: "stayawake"
+
+    function status(): string {
+      return JSON.stringify({ active: root.active })
+    }
+
+    function toggle(): string {
+      root.toggle()
+      return root.active ? "on" : "off"
+    }
+
+    function enable(): string {
+      root.setActive(true)
+      return "on"
+    }
+
+    function disable(): string {
+      root.setActive(false)
+      return "off"
+    }
   }
 }

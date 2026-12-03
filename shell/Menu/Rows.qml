@@ -7,8 +7,9 @@ import qs.Ui
 
 // The menu's list rows. Each row is an object with: label, sub (second line), icon (a
 // glyph) or image (a file path, drawn instead of the glyph), hint (dim text at the
-// right) and key (accent text at the right, for keybindings). Hover and click report
-// the row index to Menu.qml.
+// right), key (accent text at the right, for keybindings), check (a ✓ at the right),
+// disabled (dimmed; Menu.qml keeps the cursor off it) and marked (picked in a
+// multi-select: a filled box at the left). Hover and click report the row index.
 ListView {
   id: list
 
@@ -38,6 +39,19 @@ ListView {
     height: 40
     radius: 6
     color: row.index === list.selected ? Theme.surface : "transparent"
+    opacity: row.modelData.disabled ? 0.45 : 1
+
+    // Multi-select mark.
+    Rectangle {
+      anchors.left: parent.left
+      anchors.leftMargin: 2
+      anchors.verticalCenter: parent.verticalCenter
+      width: 4
+      height: parent.height - 12
+      radius: 2
+      visible: row.modelData.marked === true
+      color: Theme.accent
+    }
 
     Icon {
       anchors.left: parent.left
@@ -91,8 +105,8 @@ ListView {
       anchors.right: parent.right
       anchors.rightMargin: 12
       anchors.verticalCenter: parent.verticalCenter
-      text: row.modelData.key || row.modelData.hint || ""
-      color: row.modelData.key ? Theme.accent : Theme.muted
+      text: row.modelData.key || (row.modelData.check ? "✓" : "") || (row.modelData.marked ? "✓" : "") || row.modelData.hint || ""
+      color: row.modelData.key || row.modelData.check || row.modelData.marked ? Theme.accent : Theme.muted
       font.family: Theme.fontFamily
       font.pixelSize: Theme.fontSize - 1
     }

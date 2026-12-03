@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+# Dropbox state for the shell's Dropbox panel (Services/Dropbox.qml), as one JSON object on
+# stdout. Read-only. Reads ~/.dropbox/info.json for the account folder and plan, asks
+# `dropbox-cli status` (only once the account is linked: asking an unlinked daemon voids the
+# login link it handed out), and walks the Dropbox folder for its size and the newest files.
+#
+# Usage: mercury-dropbox-status [--status-only] [<recent-count>]   (recent-count 1-100, 25)
+# Keys: ok, installed, running, authenticated, statusText, accountPath, plan, usedBytes,
+#   quotaBytes, usagePercent, quotaKnown, files [{ name, path, folder, modifiedTs, sizeBytes }].
+import heapq
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+PLAN_QUOTAS = {
+    "basic": 2_000_000_000,
+    "plus": 2_000_000_000_000,
+    "family": 2_000_000_000_000,
+    "pro": 3_000_000_000_000,
+    "professional": 3_000_000_000_000,
+    "essentials": 3_000_000_000_000,
+}
+
+
+def usage():
+    print("Usage: mercury-dropbox-status [--status-only] [<recent-count>]", file=sys.stderr)
+    sys.exit(2)
+
+
+def read_info():
+    path = Path.home() / ".dropbox" / "info.json"
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+            return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def dropbox_account(info):
+    for key in ("personal", "business"):
+        account = info.get(key)
+        if isinstance(account, dict):
+            return account
+    return {}
+
+
+def command_output(command):
+    try:
+        done = subprocess.run(command, check=False, capture_output=True, text=True, timeout=4)
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+    return done.returncode, (done.stdout + done.stderr).strip()
+
+
+def daemon_running():
+    # What `dropbox-cli running` checks, without its inverted exit code.
+    try:
+        pid = int((Path.home() / ".dropbox" / "dropbox.pid").read_text())
+        return "dropbox" in Path(f"/proc/{pid}/cmdline").read_text().lower()
+    except (OSError, ValueError):
+        return False
+
+
+def scan_dropbox(path, limit):
+    total = 0
+    counter = 0
+    recent = []
+    internal = {".dropbox", ".dropbox.cache"}
+    try:
+        for root, dirs, files in os.walk(path):
+            dirs[:] = [d for d in dirs
+                       if not (root == path and d in internal) and not os.path.islink(os.path.join(root, d))]
+            for name in files:
+                if root == path and name in internal:
+                    continue
+                file_path = os.path.join(root, name)
+                if os.path.islink(file_path):
+                    continue
+                try:
+                    st = os.stat(file_path)
+                except OSError:
+                    continue
+                total += st.st_size
+                folder = os.path.dirname(os.path.relpath(file_path, path))
+                row = {
+                    "name": name,
+                    "path": file_path,
+                    "folder": "/" if folder in ("", ".") else folder,
+                    "modifiedTs": int(st.st_mtime),
+                    "sizeBytes": st.st_size,
+                }
+                counter += 1
+                entry = (row["modifiedTs"], counter, row)
+                if len(recent) < limit:
+                    heapq.heappush(recent, entry)
+                else:
+                    heapq.heappushpop(recent, entry)
+    except OSError:
+        return 0, []
+    return total, [e[2] for e in sorted(recent, reverse=True)]
+
+
+def main():
+    limit = 25
+    status_only = False
+    for arg in sys.argv[1:]:
+        if arg == "--status-only":
+            status_only = True
+        elif arg.isdigit():
+            limit = max(1, min(100, int(arg)))
+        else:
+            usage()
+
+    cli = shutil.which("dropbox-cli")
+    account = dropbox_account(read_info())
+    account_path = account.get("path") if isinstance(account.get("path"), str) else ""
+    plan = account.get("subscription_type") if isinstance(account.get("subscription_type"), str) else ""
+    quota = PLAN_QUOTAS.get(plan.lower(), 0)
+    authenticated = account_path != "" and Path(account_path).exists()
+
+    running = False
+    status_text = "Not installed"
+    if cli and not authenticated:
+        running = daemon_running()
+        status_text = "Waiting to be linked to a Dropbox account" if running else "Stopped"
+    elif cli:
+        code, output = command_output([cli, "status"])
+        status_text = output if code == 0 and output else "Stopped"
+        lowered = status_text.lower()
+        stopped = "not running" in lowered or "isn't running" in lowered or lowered == "stopped"
+        running = code == 0 and output != "" and not stopped
+
+    used, files = scan_dropbox(account_path, limit) if authenticated and not status_only else (0, [])
+    print(json.dumps({
+        "ok": True,
+        "statusOnly": status_only,
+        "installed": cli is not None,
+        "running": running,
+        "authenticated": authenticated,
+        "statusText": status_text,
+        "accountPath": account_path,
+        "plan": plan,
+        "usedBytes": used,
+        "quotaBytes": quota,
+        "usagePercent": (used / quota * 100) if quota > 0 else 0,
+        "quotaKnown": quota > 0,
+        "files": files,
+    }))
+
+
+if __name__ == "__main__":
+    main()

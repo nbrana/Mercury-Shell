@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+# org.freedesktop.ScreenSaver for Mercury's idle handling (Overlays/Idle.qml), a port of
+# Omarchy's screensaver.py. Browsers and video players ask this D-Bus name to hold off
+# the screensaver (xdg-desktop-portal-gtk forwards the Inhibit portal here too), and QML
+# cannot export a D-Bus object, so the shell runs this as a child process and reads one
+# JSON line per change from its stdout:
+#   {"inhibitors": [{"app": "firefox", "reason": "video-playing"}, ...]}
+# Idle treats any outstanding inhibit like stay-awake, without touching that switch.
+#
+# Only org.freedesktop.ScreenSaver is owned, at /org/freedesktop/ScreenSaver and the
+# legacy /ScreenSaver path. org.freedesktop.PowerManagement stays unowned, so music in a
+# background tab cannot keep the screen awake.
+#
+# The shell keeps this process's stdin open; when it closes, the shell is gone and this
+# exits, so it never outlives the shell. Exit 78 means there is no session bus (the
+# shell does not restart it then). Needs python-gobject (Gio).
+# Usage: mercury-screensaver-inhibit         (run by the shell)
+#        mercury-screensaver-inhibit --check (exit 0 when python-gobject imports)
+
+import json
+import os
+import random
+import signal
+import sys
+import warnings
+
+NAME = "org.freedesktop.ScreenSaver"
+PATHS = ["/org/freedesktop/ScreenSaver", "/ScreenSaver"]
+MAX_INHIBITORS = 256
+MAX_TEXT = 4096
+NO_SESSION_BUS_EXIT = 78
+MISSING_GI_EXIT = 3
+
+XML = """
+<node>
+  <interface name="org.freedesktop.ScreenSaver">
+    <method name="Inhibit">
+      <arg name="application_name" type="s" direction="in"/>
+      <arg name="reason_for_inhibit" type="s" direction="in"/>
+      <arg name="cookie" type="u" direction="out"/>
+    </method>
+    <method name="UnInhibit">
+      <arg name="cookie" type="u" direction="in"/>
+    </method>
+    <method name="GetActive">
+      <arg name="active" type="b" direction="out"/>
+    </method>
+  </interface>
+</node>
+"""
+
+
+def usage():
+  sys.stderr.write("Usage: mercury-screensaver-inhibit [--check]\n")
+  sys.exit(2)
+
+
+def load_gi():
+  try:
+    import gi
+    warnings.filterwarnings("ignore", message=".*register_object is deprecated.*")
+    gi.require_version("Gio", "2.0")
+    gi.require_version("GLib", "2.0")
+    from gi.repository import Gio, GLib
+    return Gio, GLib
+  except (ImportError, ValueError) as error:
+    sys.stderr.write("mercury-screensaver-inhibit: python-gobject is missing (%s)\n" % error)
+    sys.exit(MISSING_GI_EXIT)
+
+
+class Service:
+  def __init__(self, Gio, GLib):
+    self.Gio = Gio
+    self.GLib = GLib
+    self.inhibitors = {}
+    # A random nonzero start keeps a cookie from before a restart from matching one
+    # handed out since, and avoids 0, which xdg-desktop-portal-gtk skips on UnInhibit.
+    self.next_cookie = random.randint(1, 0x7FFFFFFF)
+    self.name_owned = False
+    self.loop = None
+
+  def publish(self):
+    payload = {"inhibitors": [{"app": i["app"], "reason": i["reason"]} for i in self.inhibitors.values()]}
+    try:
+      print(json.dumps(payload), flush=True)
+    except BrokenPipeError:
+      devnull = os.open(os.devnull, os.O_WRONLY)
+      os.dup2(devnull, sys.stdout.fileno())
+      os.close(devnull)
+      if self.loop is not None:
+        self.loop.quit()
+      return False
+    return True
+
+  def allocate_cookie(self):
+    while self.next_cookie in self.inhibitors or self.next_cookie == 0:
+      self.next_cookie = self.next_cookie % 0xFFFFFFFF + 1
+    cookie = self.next_cookie
+    self.next_cookie = self.next_cookie % 0xFFFFFFFF + 1
+    return cookie
+
+  def on_method_call(self, connection, sender, path, interface, method, params, invocation):
+    GLib = self.GLib
+    if method == "Inhibit":
+      if len(self.inhibitors) >= MAX_INHIBITORS:
+        invocation.return_dbus_error("org.freedesktop.DBus.Error.LimitsExceeded", "too many outstanding inhibits")
+        return
+      app, reason = params.unpack()
+      cookie = self.allocate_cookie()
+      self.inhibitors[cookie] = {"app": str(app)[:MAX_TEXT], "reason": str(reason)[:MAX_TEXT], "owner": sender}
+      if not self.publish():
+        del self.inhibitors[cookie]
+        invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", "idle service disconnected")
+        return
+      invocation.return_value(GLib.Variant("(u)", (cookie,)))
+    elif method == "UnInhibit":
+      (cookie,) = params.unpack()
+      invocation.return_value(None)
+      # Only the caller that took an inhibit can release it.
+      if self.inhibitors.get(cookie, {}).get("owner") == sender:
+        del self.inhibitors[cookie]
+        self.publish()
+    elif method == "GetActive":
+      invocation.return_value(GLib.Variant("(b)", (False,)))
+    else:
+      invocation.return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", method)
+
+  # A caller that leaves the bus without UnInhibit releases everything it held. Only its
+  # unique name vanishing means it disconnected.
+  def on_name_owner_changed(self, connection, sender, path, interface, signal_name, params):
+    name, old_owner, new_owner = params.unpack()
+    if name != old_owner or new_owner:
+      return
+    gone = [cookie for cookie, item in self.inhibitors.items() if item["owner"] == old_owner]
+    for cookie in gone:
+      del self.inhibitors[cookie]
+    if gone:
+      self.publish()
+
+  def on_name_acquired(self, connection, name):
+    self.name_owned = True
+
+  def on_name_lost(self, connection, name):
+    if self.name_owned:
+      self.name_owned = False
+      if self.inhibitors:
+        self.inhibitors.clear()
+        self.publish()
+
+  def on_stdin(self, fd, condition):
+    GLib = self.GLib
+    if condition & GLib.IOCondition.IN and not (condition & (GLib.IOCondition.HUP | GLib.IOCondition.ERR)):
+      try:
+        if os.read(fd, 4096):
+          return GLib.SOURCE_CONTINUE
+      except OSError:
+        pass
+    self.loop.quit()
+    return GLib.SOURCE_REMOVE
+
+  def quit(self, *_args):
+    self.loop.quit()
+    return self.GLib.SOURCE_REMOVE
+
+  def run(self):
+    Gio, GLib = self.Gio, self.GLib
+    try:
+      connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    except GLib.Error:
+      return NO_SESSION_BUS_EXIT
+
+    self.loop = GLib.MainLoop()
+    interface = Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0]
+    for path in PATHS:
+      connection.register_object(path, interface, self.on_method_call)
+    connection.signal_subscribe(
+      "org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus",
+      None, Gio.DBusSignalFlags.NONE, self.on_name_owner_changed)
+    # Without DO_NOT_QUEUE, a shell restarting before the old helper sees its pipe close
+    # queues for the name instead of failing to get it.
+    Gio.bus_own_name_on_connection(connection, NAME, Gio.BusNameOwnerFlags.NONE,
+                                   self.on_name_acquired, self.on_name_lost)
+
+    channel = GLib.IOChannel.unix_new(sys.stdin.fileno())
+    GLib.io_add_watch(channel, GLib.PRIORITY_DEFAULT,
+                      GLib.IOCondition.IN | GLib.IOCondition.HUP | GLib.IOCondition.ERR,
+                      lambda _channel, condition: self.on_stdin(sys.stdin.fileno(), condition))
+    try:
+      import gi
+      gi.require_version("GLibUnix", "2.0")
+      from gi.repository import GLibUnix
+      signal_add = GLibUnix.signal_add
+    except (ImportError, ValueError):
+      signal_add = GLib.unix_signal_add
+    signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.quit)
+    signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self.quit)
+
+    if not self.publish():
+      return 0
+    self.loop.run()
+    return 0
+
+
+def main(argv):
+  if len(argv) > 2:
+    usage()
+  if len(argv) == 2:
+    if argv[1] == "--check":
+      load_gi()
+      return 0
+    usage()
+  Gio, GLib = load_gi()
+  return Service(Gio, GLib).run()
+
+
+if __name__ == "__main__":
+  sys.exit(main(sys.argv))

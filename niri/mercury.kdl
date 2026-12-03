@@ -10,6 +10,9 @@
 // Generated and owned files, all optional includes:
 //   ~/.config/mercury/niri/outputs.kdl     bin/mercury-monitor-set
 //   ~/.config/mercury/niri/animations.kdl  bin/mercury-niri-animations
+//   ~/.config/mercury/niri/gaps.kdl        gaps and struts (Appearance menu)
+//   ~/.config/mercury/niri/windows.kdl     window corners and opacity (Appearance menu)
+//   ~/.config/mercury/niri/input.kdl       keyboard layouts and input options (Setup menu)
 //   ~/.config/mercury/theme/niri.kdl       theme owner (colours only)
 
 // Keyboard, mouse and touchpad (Omarchy input.lua). No xkb section: niri then reads
@@ -103,6 +106,28 @@ cursor {
 // Window and workspace animations. Written by mercury-niri-animations (on or off).
 include optional=true "~/.config/mercury/niri/animations.kdl"
 
+// Generated settings from the Mercury menus. Each comes after the matching block above,
+// so its values win. mercury-install creates them empty.
+include optional=true "~/.config/mercury/niri/gaps.kdl"
+include optional=true "~/.config/mercury/niri/windows.kdl"
+include optional=true "~/.config/mercury/niri/input.kdl"
+
+// A glassy bar (bar.background "glassy"): the shell draws a tinted backdrop surface under
+// the bar, and niri blurs what is behind it. The bar's own surface is never blurred, so a
+// clear bar stays clear.
+layer-rule {
+    match namespace="^mercury-bar-glass$"
+    background-effect {
+        blur true
+    }
+}
+
+// Laptop lid: lock when it closes with no external display, re-check the inhibitor on open.
+switch-events {
+    lid-close { spawn "mercury-power-lid" "on-close"; }
+    lid-open { spawn "mercury-power-lid" "on-open"; }
+}
+
 // Window rules (Omarchy windows.lua, apps.lua). Floating windows for password
 // managers, Inkscape file pickers and LocalSend. Other Omarchy rules are gaming,
 // Hyprland-only or the Omarchy share menu, and are not ported.
@@ -129,8 +154,9 @@ binds {
     // Launcher and menus
     Super+Space hotkey-overlay-title="Launcher" { spawn "qs" "-c" "mercury" "ipc" "call" "launcher" "toggle"; }
     Super+Alt+Space hotkey-overlay-title="App grid" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "grid"; }
-    Super+K hotkey-overlay-title="Keybindings" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "keybindings"; }
-    Super+Escape hotkey-overlay-title="System menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "system"; }
+    Super+K hotkey-overlay-title="Keybindings" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "learn.keybindings"; }
+    // Menu id "power" for now; the menu owner renames it to "system" with the System menu.
+    Super+Escape hotkey-overlay-title="System menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "power"; }
     Super+Ctrl+L hotkey-overlay-title="Lock screen" { spawn "qs" "-c" "mercury" "ipc" "call" "lock" "lock"; }
 
     // Panels from the overlays (Omarchy: clipboard, reminders and emoji keys)

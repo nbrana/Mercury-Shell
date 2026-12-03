@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+# Start or stop a screen recording with gpu-screen-recorder (port of
+# omarchy-capture-screenrecording). Records the focused output, or a box picked with slurp
+# (--region), at 60 fps into ~/Videos (XDG_VIDEOS_DIR). Running it while a recording is on
+# stops that recording instead.
+#   --with-desktop-audio       record what the speakers play
+#   --with-microphone-audio    record the default microphone (mixed with desktop audio
+#                              when both are given)
+#   --with-webcam              show the webcam in a small floating window (ffplay, app id
+#                              mercury-webcam-overlay) that is recorded with the screen
+#   --webcam-device=/dev/videoN
+#   --region                   pick the area with slurp instead of the whole output
+#   --stop                     stop the recording (also one the shell's Recording service started)
+#   --status                   exit 0 while a recording runs (read-only)
+#   --dry-run                  print what would run
+# Usage: mercury-capture-screenrecord [options]
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-capture-screenrecord [--with-desktop-audio] [--with-microphone-audio] [--with-webcam] [--webcam-device=DEV] [--region] [--stop | --status] [--dry-run]" >&2
+  exit 2
+}
+
+desktop=false mic=false webcam=false device="" region=false action=start dry_run=false
+for arg in "$@"; do
+  case $arg in
+    --with-desktop-audio) desktop=true ;;
+    --with-microphone-audio) mic=true ;;
+    --with-webcam) webcam=true ;;
+    --webcam-device=/dev/video[0-9]*) device=${arg#*=} ;;
+    --region) region=true ;;
+    --stop | --stop-recording) action=stop ;;
+    --status) action=status ;;
+    --dry-run) dry_run=true ;;
+    *) usage ;;
+  esac
+done
+
+runtime=${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/mercury}
+pid_file=$runtime/mercury-screenrecord.pid
+file_file=$runtime/mercury-screenrecord.file
+overlay_app=mercury-webcam-overlay
+
+notify() {
+  command -v notify-send >/dev/null 2>&1 && notify-send -a Mercury "$@" 2>/dev/null || true
+}
+
+recording() {
+  pgrep -u "$(id -u)" -x gpu-screen-recorder >/dev/null 2>&1
+}
+
+stop_webcam() {
+  pkill -u "$(id -u)" -f '^ffplay -f v4l2 ' 2>/dev/null || true
+  local ids id
+  ids=$(niri msg -j windows 2>/dev/null | jq -r --arg a "$overlay_app" '.[] | select(.app_id == $a) | .id' 2>/dev/null || true)
+  for id in $ids; do niri msg action close-window --id "$id" >/dev/null 2>&1 || true; done
+}
+
+stop() {
+  if $dry_run; then
+    echo "would send SIGINT to gpu-screen-recorder"
+    return 0
+  fi
+  local pid=""
+  [[ -r $pid_file ]] && read -r pid <"$pid_file" || true
+  if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+    kill -INT "$pid"
+  else
+    pkill -INT -u "$(id -u)" -x gpu-screen-recorder || true
+  fi
+  # SIGINT makes the recorder finish the file; give it time, then insist.
+  for _ in {1..50}; do
+    recording || break
+    sleep 0.1
+  done
+  recording && pkill -KILL -u "$(id -u)" -x gpu-screen-recorder || true
+  stop_webcam
+  rm -f -- "$pid_file"
+}
+
+case $action in
+  status)
+    recording
+    exit $?
+    ;;
+  stop)
+    stop
+    exit 0
+    ;;
+esac
+
+if recording; then
+  stop
+  exit 0
+fi
+
+if ! command -v gpu-screen-recorder >/dev/null 2>&1; then
+  notify -u critical "Screen recording" "gpu-screen-recorder is not installed: mercury-pkg-add gpu-screen-recorder"
+  exit 1
+fi
+
+[[ -f ${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs ]] && source "${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs"
+out_dir=${MERCURY_SCREENRECORD_DIR:-${XDG_VIDEOS_DIR:-$HOME/Videos}}
+$dry_run || mkdir -p -- "$out_dir"
+file="$out_dir/screenrecording-$(date +%Y-%m-%d_%H-%M-%S).mp4"
+
+args=(gpu-screen-recorder)
+if $region; then
+  command -v slurp >/dev/null 2>&1 || { notify -u critical "Screen recording" "slurp is not installed"; exit 1; }
+  box=$(slurp -f '%wx%h+%x+%y' 2>/dev/null) || exit 0
+  [[ $box =~ ^[0-9]+x[0-9]+\+-?[0-9]+\+-?[0-9]+$ ]] || exit 0
+  args+=(-w region -region "$box")
+else
+  output=$(niri msg -j focused-output 2>/dev/null | jq -r '.name // empty' 2>/dev/null || true)
+  [[ -n $output ]] || output=screen
+  args+=(-w "$output")
+fi
+args+=(-f 60 -fm cfr -fallback-cpu-encoding yes -k auto -ac opus)
+if $desktop && $mic; then
+  args+=(-a "default_output|default_input")
+elif $desktop; then
+  args+=(-a default_output)
+elif $mic; then
+  args+=(-a default_input)
+fi
+args+=(-o "$file")
+
+start_webcam() {
+  command -v ffplay >/dev/null 2>&1 || { notify -u critical "Screen recording" "ffplay (ffmpeg) is needed for the webcam"; return 1; }
+  if [[ -z $device ]]; then
+    local d
+    for d in /dev/video*; do
+      [[ -e $d ]] || continue
+      v4l2-ctl -d "$d" --all 2>/dev/null | grep -q 'Video Capture' && { device=$d; break; }
+    done
+  fi
+  [[ -n $device ]] || { notify -u critical "Screen recording" "No webcam found"; return 1; }
+  local size=() res
+  for res in 640x360 1280x720; do
+    if v4l2-ctl --list-formats-ext -d "$device" 2>/dev/null | grep -q "$res"; then
+      size=(-video_size "$res")
+      break
+    fi
+  done
+  if $dry_run; then
+    echo "would show the webcam $device in a floating window ($overlay_app)"
+    return 0
+  fi
+  # niri takes the window's app id from SDL; a window rule can float and place it.
+  SDL_VIDEO_WAYLAND_WMCLASS=$overlay_app SDL_APP_ID=$overlay_app \
+    setsid -f ffplay -f v4l2 "${size[@]}" -framerate 30 -i "$device" -fflags nobuffer -flags low_delay \
+    -framedrop -vf 'crop=ih*8/9:ih' -window_title "Webcam" -noborder -an -loglevel quiet \
+    -x 320 -y 360 >/dev/null 2>&1 </dev/null
+  # Wait for the window and float it. A niri window rule for the app id places it in the
+  # bottom-right corner (niri/mercury.kdl).
+  local id=""
+  for _ in {1..40}; do
+    id=$(niri msg -j windows 2>/dev/null | jq -r --arg a "$overlay_app" 'first(.[] | select(.app_id == $a) | .id) // empty' 2>/dev/null || true)
+    [[ -n $id ]] && break
+    sleep 0.05
+  done
+  if [[ -n $id ]]; then
+    niri msg action move-window-to-floating --id "$id" >/dev/null 2>&1 || true
+  fi
+  sleep 0.5
+}
+
+if $webcam; then
+  start_webcam || exit 1
+fi
+
+if $dry_run; then
+  printf 'would run:'
+  printf ' %q' "${args[@]}"
+  printf '\n'
+  exit 0
+fi
+
+mkdir -p -- "$runtime"
+setsid -f "${args[@]}" >/dev/null 2>&1 </dev/null
+sleep 0.3
+pid=$(pgrep -n -u "$(id -u)" -x gpu-screen-recorder || true)
+if [[ -z $pid ]]; then
+  stop_webcam
+  notify -u critical "Screen recording" "gpu-screen-recorder did not start"
+  exit 1
+fi
+printf '%s\n' "$pid" >"$pid_file"
+printf '%s\n' "$file" >"$file_file"
+notify -t 2000 "Screen recording started" "Run the same entry again, or Stop Screenrecording, to finish"
+
+# Report the file once the recorder exits (in the background, detached from the menu).
+(
+  while kill -0 "$pid" 2>/dev/null; do sleep 0.5; done
+  if [[ -s $file ]]; then
+    notify "Screen recording saved" "$file"
+  else
+    notify -u critical "Screen recording" "No file was written"
+  fi
+) </dev/null >/dev/null 2>&1 &
+disown

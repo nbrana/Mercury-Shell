@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Open a captive portal's sign-in page in the browser and wait until the internet answers.
+# While a Tailscale exit node is in use it is paused (the portal would be unreachable through
+# the tunnel) and put back afterwards. Started by the network panel's "Sign in to network".
+#
+# Usage: mercury-network-captive-portal [--dry-run] [<http-url>]
+#   The URL defaults to a plain-HTTP check page the portal can redirect. Only http(s) URLs.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-network-captive-portal [--dry-run] [<http-url>]" >&2
+  exit 2
+}
+
+dry_run=false url="http://neverssl.com/"
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=true ;;
+    http://* | https://*) url=$arg ;;
+    *) usage ;;
+  esac
+done
+
+lock=${XDG_RUNTIME_DIR:-/run/user/$UID}/mercury-network-captive-portal.lock
+paused_exit_node=""
+
+notify() { command -v notify-send >/dev/null 2>&1 && notify-send -a Network "$@" 9>&- || true; }
+
+current_exit_node() {
+  command -v tailscale >/dev/null 2>&1 || return 0
+  tailscale status --json 2>/dev/null | jq -r '.ExitNodeStatus.TailscaleIPs[0] // empty' 2>/dev/null | cut -d/ -f1 || true
+}
+
+restore_exit_node() {
+  if [[ -n $paused_exit_node ]]; then
+    if tailscale set --exit-node="$paused_exit_node" >/dev/null 2>&1; then
+      notify "Tailscale exit node restored"
+    else
+      notify -u critical "Could not restore the Tailscale exit node" "Pick it again in the Tailscale panel."
+    fi
+    paused_exit_node=""
+  fi
+}
+
+online() {
+  [[ $(LC_ALL=C timeout 5 nmcli networking connectivity check 2>/dev/null) == full ]] && return 0
+  curl -fsS --max-time 4 -o /dev/null https://cloudflare.com/cdn-cgi/trace 2>/dev/null
+}
+
+if [[ $dry_run == true ]]; then
+  node=$(current_exit_node)
+  echo "would pause the Tailscale exit node: ${node:-none set}"
+  echo "would run: xdg-open $url"
+  exit 0
+fi
+
+exec 9>"$lock"
+if ! flock -n 9; then
+  # An earlier run is already waiting for the sign-in; just show the page again.
+  xdg-open "$url" >/dev/null 2>&1 9>&- &
+  exit 0
+fi
+trap restore_exit_node EXIT
+
+node=$(current_exit_node)
+if [[ -n $node ]] && tailscale set --exit-node= >/dev/null 2>&1; then
+  paused_exit_node=$node
+  notify "Tailscale exit node paused" "It comes back once you are signed in."
+fi
+
+xdg-open "$url" >/dev/null 2>&1 9>&- &
+
+deadline=$(( SECONDS + 1800 ))
+fast_until=$(( SECONDS + 300 ))
+until online; do
+  (( SECONDS < deadline )) || exit 1
+  if (( SECONDS < fast_until )); then sleep 2; else sleep 15; fi
+done
+notify "Signed in" "The network is online."

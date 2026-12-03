@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Run a network or disk speed test. Opens the shell's speed test overlay over IPC
+# (`qs -c mercury ipc call speedtest network|disk`); when the shell has no such target, the
+# command-line test runs in a terminal instead (mercury-network-speedtest, mercury-disk-speedtest).
+# Usage: mercury-launch-speedtest network | disk
+set -euo pipefail
+
+case "${1:-}" in
+  network) fallback=(mercury-network-speedtest) ;;
+  disk) fallback=(mercury-disk-speedtest) ;;
+  *) echo "Usage: mercury-launch-speedtest network | disk" >&2; exit 2 ;;
+esac
+(($# == 1)) || { echo "Usage: mercury-launch-speedtest network | disk" >&2; exit 2; }
+
+if qs -c mercury ipc call speedtest "$1" >/dev/null 2>&1; then
+  exit 0
+fi
+
+exec xdg-terminal-exec --title="Speed test" -- bash -c '"$@"; echo; read -r -p "Press Enter to close " _' bash "${fallback[@]}"

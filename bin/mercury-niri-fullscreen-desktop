@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# mercury-niri-fullscreen-desktop: hide the bar and remove the window gaps together, or bring
+# both back (Super+Ctrl+Alt+F). Port of Omarchy's fullscreen-desktop toggle. The state is the
+# flag file ~/.local/state/mercury/toggles/fullscreen-desktop.
+# Usage: mercury-niri-fullscreen-desktop [--dry-run] on|off|toggle|status
+set -euo pipefail
+
+FLAG="${XDG_STATE_HOME:-$HOME/.local/state}/mercury/toggles/fullscreen-desktop"
+
+usage() {
+  echo "Usage: mercury-niri-fullscreen-desktop [--dry-run] on|off|toggle|status" >&2
+  exit 2
+}
+
+dry_run=0
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=1
+  shift
+fi
+(($# == 1)) || usage
+
+here=$(dirname "$(readlink -f "$0")")
+current=off
+[[ -e $FLAG ]] && current=on
+
+case "$1" in
+  status) echo "$current"; exit 0 ;;
+  on | off) want="$1" ;;
+  toggle) if [[ $current == on ]]; then want=off; else want=on; fi ;;
+  *) usage ;;
+esac
+
+if ((dry_run)); then
+  if [[ $want == on ]]; then
+    echo "would hide the bar, run mercury-niri-gaps off and create $FLAG"
+  else
+    echo "would show the bar, run mercury-niri-gaps on and remove $FLAG"
+  fi
+  exit 0
+fi
+
+mkdir -p "$(dirname "$FLAG")"
+if [[ $want == on ]]; then
+  "$here/mercury-niri-gaps" off >/dev/null
+  qs -c mercury ipc call bar hide >/dev/null 2>&1 || true
+  : >"$FLAG"
+else
+  "$here/mercury-niri-gaps" on >/dev/null
+  qs -c mercury ipc call bar show >/dev/null 2>&1 || true
+  rm -f "$FLAG"
+fi
+qs -c mercury ipc call flags sync >/dev/null 2>&1 || true
+echo "fullscreen desktop: $want"

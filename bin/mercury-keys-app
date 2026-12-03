@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# mercury-keys-app: the apps Mercury's key binds open (niri/mercury.kdl). Port of the
+# launchers in Omarchy's bindings/applications.lua. An app that is not installed gets a
+# notification naming the package instead of failing silently.
+#   terminal          the default terminal (xdg-terminal-exec)
+#   browser           the default browser, new window
+#   browser-private   the default browser, private window (Chromium-family, Firefox-family)
+#   editor            the editor chosen with mercury-default-app-editor
+#   files             the default file manager, in your home folder
+#   files-cwd         the file manager in the focused terminal's folder
+#   calculator        a desktop calculator, or qalc/bc in a terminal
+#   obsidian          Obsidian, focusing its window when it is open
+#   activity          btop in a terminal (htop or top without it)
+#   tmux              a terminal attached to the tmux session "Work"
+#   herdr | music | docker   herdr, a music TUI (cliamp, kew or ncmpcpp), lazydocker
+# Usage: mercury-keys-app <app>
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-keys-app terminal|browser|browser-private|editor|files|files-cwd|calculator|obsidian|activity|tmux|herdr|music|docker" >&2
+  exit 2
+}
+
+(($# == 1)) || usage
+
+has() { command -v "$1" >/dev/null 2>&1; }
+
+say() {
+  if has notify-send; then
+    notify-send -a Mercury -u low "$@" 2>/dev/null || true
+  fi
+  echo "$*" >&2
+}
+
+missing() {
+  say "$1 is not installed" "Install it with: $2"
+  exit 1
+}
+
+launch() { setsid -f "$@" >/dev/null 2>&1 </dev/null; }
+
+# Runs argv in the default terminal. A first argument --app-id=X names the window.
+term() {
+  has xdg-terminal-exec || missing "xdg-terminal-exec" "sudo pacman -S xdg-terminal-exec"
+  local opts=()
+  while [[ ${1:-} == --* ]]; do
+    opts+=("$1")
+    shift
+  done
+  launch xdg-terminal-exec "${opts[@]}" -- "$@"
+}
+
+# Focuses the newest window whose app id matches, and reports whether there was one.
+focus_app() {
+  has jq || return 1
+  local id
+  id=$(niri msg -j windows 2>/dev/null | jq -r --arg re "$1" \
+    '[.[] | select(.app_id != null and (.app_id | test($re)))] | max_by(.focus_timestamp.secs // 0) | .id // empty')
+  [[ -n $id ]] || return 1
+  niri msg action focus-window --id "$id" >/dev/null
+}
+
+# The Exec line of a desktop file id, with field codes removed, as words.
+desktop_exec() {
+  local id="$1" dir file
+  for dir in "${XDG_DATA_HOME:-$HOME/.local/share}" ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
+    :
+  done
+  local dirs
+  IFS=: read -ra dirs <<<"${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  for dir in "${dirs[@]}"; do
+    file="$dir/applications/$id"
+    if [[ -f $file ]]; then
+      awk -F= '/^\[Desktop Entry\]/ { on = 1; next } /^\[/ { on = 0 } on && $1 == "Exec" { sub(/^Exec=/, ""); gsub(/ ?%[fFuUdDnNickvm]/, ""); print; exit }' "$file"
+      return
+    fi
+  done
+}
+
+browser() {
+  local private="$1" desktop cmd flag="" newwin="--new-window"
+  desktop=$(env -u BROWSER xdg-settings get default-web-browser 2>/dev/null || true)
+  case "$desktop" in
+    chromium.desktop) cmd=chromium flag=--incognito ;;
+    google-chrome.desktop) cmd=google-chrome-stable flag=--incognito ;;
+    brave-browser.desktop) cmd=brave flag=--incognito ;;
+    brave-origin*.desktop) cmd=brave-origin flag=--incognito ;;
+    microsoft-edge.desktop) cmd=microsoft-edge-stable flag=--inprivate ;;
+    vivaldi-stable.desktop) cmd=vivaldi-stable flag=--incognito ;;
+    firefox.desktop) cmd=firefox flag=--private-window ;;
+    zen.desktop | zen-browser.desktop) cmd=zen-browser flag=--private-window ;;
+    librewolf.desktop) cmd=librewolf flag=--private-window ;;
+    "") missing "A default browser" "the Setup > Default > Browser menu" ;;
+    *) cmd="" ;;
+  esac
+  if [[ -n $cmd ]] && has "$cmd"; then
+    if [[ $private == 1 ]]; then launch "$cmd" "$flag"; else launch "$cmd" "$newwin"; fi
+    return
+  fi
+  if [[ $private == 1 ]]; then
+    say "No private window for ${desktop%.desktop}" "Mercury knows the private flag of Chromium, Chrome, Brave, Edge, Vivaldi, Firefox, Zen and LibreWolf."
+    exit 1
+  fi
+  local line words
+  line=$(desktop_exec "$desktop")
+  [[ -n $line ]] || missing "${desktop%.desktop}" "the Install > Browser menu"
+  read -ra words <<<"$line"
+  launch "${words[@]}"
+}
+
+editor() {
+  local name=""
+  if has mercury-default-app-editor; then
+    name=$(mercury-default-app-editor current 2>/dev/null || true)
+  fi
+  case "$name" in
+    nvim | vim) has "$name" && { term "$name"; return; } ;;
+    helix) for c in helix hx; do has "$c" && { term "$c"; return; }; done ;;
+    code) has code && { launch code --new-window; return; } ;;
+    zed) for c in zeditor zed; do has "$c" && { launch "$c"; return; }; done ;;
+    cursor) has cursor && { launch cursor; return; } ;;
+    subl) has subl && { launch subl; return; } ;;
+  esac
+  local fallback="${VISUAL:-${EDITOR:-nvim}}"
+  if has "$fallback"; then term "$fallback"; else missing "An editor" "sudo pacman -S neovim"; fi
+}
+
+# The working folder of the focused terminal's newest descendant (its shell or what runs in it).
+focused_cwd() {
+  local pid child
+  pid=$(niri msg -j focused-window 2>/dev/null | jq -r '.pid // empty' 2>/dev/null || true)
+  [[ $pid =~ ^[0-9]+$ ]] || return 1
+  while child=$(pgrep -n -P "$pid" 2>/dev/null); do
+    pid=$child
+  done
+  readlink "/proc/$pid/cwd"
+}
+
+files() {
+  local dir="$1" fm
+  fm=$(xdg-mime query default inode/directory 2>/dev/null || true)
+  if [[ -n $fm ]]; then
+    launch xdg-open "$dir"
+    return
+  fi
+  for fm in nautilus thunar dolphin nemo pcmanfm-qt pcmanfm; do
+    has "$fm" && { launch "$fm" "$dir"; return; }
+  done
+  for fm in yazi ranger lf nnn; do
+    has "$fm" && { term --dir="$dir" "$fm"; return; }
+  done
+  missing "A file manager" "sudo pacman -S nautilus"
+}
+
+case "$1" in
+  terminal) term ;;
+  browser) browser 0 ;;
+  browser-private) browser 1 ;;
+  editor) editor ;;
+  files) files "$HOME" ;;
+  files-cwd)
+    dir=$(focused_cwd || true)
+    [[ -n $dir && -d $dir ]] || dir=$HOME
+    files "$dir"
+    ;;
+  calculator)
+    for c in gnome-calculator qalculate-gtk qalculate-qt kcalc galculator; do
+      has "$c" && { focus_app "^(org\.gnome\.Calculator|gnome-calculator|qalculate.*|org\.kde\.kcalc|galculator)$" || launch "$c"; exit 0; }
+    done
+    if has qalc; then term qalc
+    elif has bc; then term bc -lq
+    else missing "A calculator" "sudo pacman -S gnome-calculator"
+    fi
+    ;;
+  obsidian)
+    focus_app '^obsidian$' && exit 0
+    has obsidian || missing "Obsidian" "sudo pacman -S obsidian"
+    launch obsidian
+    ;;
+  activity)
+    for c in btop htop top; do
+      has "$c" && { term --app-id=mercury.activity "$c"; exit 0; }
+    done
+    missing "btop" "sudo pacman -S btop"
+    ;;
+  tmux)
+    has tmux || missing "tmux" "sudo pacman -S tmux"
+    term tmux new-session -A -s Work
+    ;;
+  herdr)
+    has herdr || missing "herdr" "the Install menu"
+    term herdr
+    ;;
+  music)
+    for c in cliamp kew ncmpcpp termusic cmus; do
+      has "$c" && { term --app-id=mercury.music "$c"; exit 0; }
+    done
+    missing "A music player" "sudo pacman -S kew"
+    ;;
+  docker)
+    has lazydocker || missing "lazydocker" "sudo pacman -S lazydocker"
+    term lazydocker
+    ;;
+  *) usage ;;
+esac

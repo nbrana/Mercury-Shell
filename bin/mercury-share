@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Share the clipboard, files or a folder with LocalSend (port of omarchy-menu-share).
+#   clipboard           the clipboard text, sent as a .txt file
+#   file [path...]      the given files, or files picked in the file chooser
+#   folder [path]       the given folder, or one picked in the chooser
+# LocalSend runs headless in its own systemd user unit, so it outlives the menu.
+# Usage: mercury-share [--dry-run] clipboard | file [path...] | folder [path]
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-share [--dry-run] clipboard | file [path...] | folder [path]" >&2
+  exit 2
+}
+
+dry_run=false
+if [[ ${1:-} == --dry-run ]]; then dry_run=true; shift; fi
+(($# >= 1)) || usage
+mode=$1
+shift
+
+notify() {
+  command -v notify-send >/dev/null 2>&1 && notify-send -a Mercury "$@" 2>/dev/null || true
+}
+
+if ! command -v localsend >/dev/null 2>&1; then
+  notify -u critical "Share" "LocalSend is not installed. Install it from Trigger > Share > Install LocalSend."
+  exit 1
+fi
+
+files=()
+case $mode in
+  clipboard)
+    (($# == 0)) || usage
+    tmp=$(mktemp --suffix=.txt "${XDG_RUNTIME_DIR:-/tmp}/mercury-share-XXXXXX")
+    wl-paste --no-newline >"$tmp" 2>/dev/null || { notify -u critical "Share" "The clipboard is empty"; rm -f -- "$tmp"; exit 1; }
+    files=("$tmp")
+    ;;
+  file | folder)
+    if (($# > 0)); then
+      files=("$@")
+    else
+      chooser=(mercury-launch-file-chooser --title "Share with LocalSend")
+      [[ $mode == folder ]] && chooser+=(--directory) || chooser+=(--multiple)
+      status=0
+      picked=$("${chooser[@]}") || status=$?
+      if ((status > 1)); then
+        notify -u critical "Could not share" "The file chooser did not open."
+        exit 1
+      fi
+      [[ -n $picked ]] || exit 0
+      mapfile -t files <<<"$picked"
+    fi
+    ;;
+  *) usage ;;
+esac
+
+# Absolute paths, so no name can be taken for an option.
+for i in "${!files[@]}"; do
+  [[ -e ${files[i]} ]] || { notify -u critical "Share" "Not found: ${files[i]}"; exit 1; }
+  files[i]=$(realpath -- "${files[i]}")
+done
+
+if $dry_run; then
+  printf 'would run: systemd-run --user --quiet --collect localsend --headless send'
+  printf ' %q' "${files[@]}"
+  printf '\n'
+  exit 0
+fi
+
+systemd-run --user --quiet --collect localsend --headless send "${files[@]}"

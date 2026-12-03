@@ -19,6 +19,8 @@ Singleton {
   property var outputs: ({})
   property var keyboardLayouts: []
   property int keyboardLayoutIndex: 0
+  // Name of the active keyboard layout ("English (US)"), "" until known.
+  readonly property string keyboardLayout: root.keyboardLayouts[root.keyboardLayoutIndex] || ""
   property bool overviewOpen: false
   // Output holding the focused workspace; "" until the first event arrives.
   property string focusedOutput: ""
@@ -198,6 +200,11 @@ Singleton {
     Util.run(["sh", "-c",
       "niri msg action focus-monitor \"$1\" && niri msg action focus-workspace \"$2\"",
       "sh", ws.output, String(ws.idx)])
+  }
+
+  // Keyboard layout: "next", "prev" or a layout index (niri's switch-layout).
+  function switchLayout(target) {
+    action(["switch-layout", String(target)])
   }
 
   function focusWindow(id) {

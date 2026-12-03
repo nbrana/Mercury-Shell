@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Clipboard recorder. Services/ClipHistory runs `wl-paste --watch mercury-clipboard-store`,
+# so wl-paste calls this on every clipboard change, with the new contents on stdin and
+# CLIPBOARD_STATE set (wl-clipboard 2.2 or later):
+#   data       store the copy in cliphist, unless the source marked it as a password
+#              (x-kde-passwordManagerHint, as KeePassXC and Bitwarden do); those are skipped
+#   sensitive  the source marked it secret: skip it
+#   clear      the source cleared the clipboard on purpose: leave it empty
+#   nil        the clipboard is empty because the app that owned it exited. The newest
+#              history entry is offered again with wl-copy, so a copy outlives the app that
+#              made it. This only happens when the last copy was stored here (not a secret
+#              or a deliberate clear) and nothing else has taken the clipboard since.
+# The last state is kept in $XDG_RUNTIME_DIR/mercury/clipboard-last, so it ends with the
+# login session.
+# Usage: mercury-clipboard-store            (from wl-paste --watch)
+#        mercury-clipboard-store --status   (prints the last recorded state)
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-clipboard-store [--status]  (normally run by wl-paste --watch)" >&2
+  exit 2
+}
+
+state_dir="${XDG_RUNTIME_DIR:-/tmp/mercury-$UID}/mercury"
+last_file="$state_dir/clipboard-last"
+
+remember() {
+  mkdir -p -m 700 -- "$state_dir"
+  printf '%s\n' "$1" >"$last_file"
+}
+
+last_state() {
+  head -n 1 -- "$last_file" 2>/dev/null || true
+}
+
+# True when wl-paste finds nothing offered at all.
+clipboard_empty() {
+  local code=0
+  timeout 1s wl-paste --list-types >/dev/null 2>&1 || code=$?
+  ((code == 1))
+}
+
+# The source marked the copy as a secret.
+is_sensitive() {
+  local types
+  types=$(timeout 2s wl-paste --list-types 2>/dev/null || true)
+  grep -qix -e 'x-kde-passwordManagerHint' -e 'application/x-kde-passwordManagerHint' <<<"$types"
+}
+
+persist() {
+  [[ $(last_state) == data ]] || return 0
+  command -v cliphist >/dev/null 2>&1 || return 0
+  clipboard_empty || return 0
+  local newest
+  newest=$(cliphist list 2>/dev/null | head -n 1 || true)
+  [[ -n $newest ]] || return 0
+  # wl-copy forks a server that keeps the selection; its output must not hold the pipe
+  # wl-paste --watch is waiting on.
+  printf '%s\n' "$newest" | cliphist decode | wl-copy >/dev/null 2>&1 || true
+}
+
+case "${1:-}" in
+  "") ;;
+  --status)
+    state=$(last_state)
+    printf '%s\n' "${state:-none}"
+    exit 0
+    ;;
+  *) usage ;;
+esac
+
+case "${CLIPBOARD_STATE:-data}" in
+  sensitive)
+    cat >/dev/null || true
+    remember sensitive
+    ;;
+  clear)
+    cat >/dev/null || true
+    remember clear
+    ;;
+  nil)
+    cat >/dev/null || true
+    persist
+    ;;
+  *)
+    if is_sensitive; then
+      cat >/dev/null || true
+      remember sensitive
+      exit 0
+    fi
+    if ! command -v cliphist >/dev/null 2>&1; then
+      cat >/dev/null || true
+      exit 0
+    fi
+    cliphist store
+    remember data
+    ;;
+esac

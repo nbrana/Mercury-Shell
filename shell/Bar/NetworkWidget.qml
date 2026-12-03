@@ -1,24 +1,23 @@
 import QtQuick
 import qs.Services
 import qs.Commons
-import "panels"
 import "Glyphs.js" as Glyphs
 
-// Network chip: Ethernet, Wi-Fi strength, or off. Left click opens the panel, right
-// click switches Wi-Fi.
+// Network chip (Omarchy's network widget): Ethernet, Wi-Fi strength, or off, tinted
+// with the warning colour behind a captive portal or with limited connectivity. Left
+// click opens the panel; right and middle do nothing, as in Omarchy.
 StatusButton {
   id: root
 
   panelId: "network"
+  panelSource: "panels/NetworkPanel.qml"
   glyph: Network.kind === "wired" ? Glyphs.ETHERNET
     : (Network.kind === "wifi" ? Glyphs.wifi(Network.strength) : Glyphs.WIFI_OFF)
   glyphColor: Network.connectivity === "limited" || Network.connectivity === "portal" ? Theme.warning
     : (Network.connected ? Theme.foreground : Theme.muted)
-
-  onSecondaryClicked: Network.toggleWifi()
-
-  NetworkPanel {
-    bar: root.bar
-    anchorItem: root
-  }
+  tooltipText: Network.connectivity === "portal" ? "Sign-in needed (captive portal)"
+    : Network.connectivity === "limited" ? "Limited connectivity"
+    : Network.kind === "wired" ? "Wired" + (Network.activeName ? ": " + Network.activeName : "")
+    : Network.kind === "wifi" ? Network.activeName + " (" + Network.strength + "%)"
+    : "Disconnected"
 }

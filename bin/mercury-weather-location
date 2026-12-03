@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Show or set the place the weather (Services/Weather.qml) reports for. It lives in
+# ~/.config/mercury/shell.json as weather.location = { name, latitude, longitude }; unset means
+# the shell locates the machine by IP. Writes go through mercury-config.
+#
+# Usage: mercury-weather-location [--dry-run] [--set <name> [<lat>,<lon>] | --search <text> | --clear]
+#   (no args)  the stored place, or "auto"
+#   --search   look a place up with Open-Meteo's geocoder: "name<TAB>region<TAB>lat,lon" lines
+#   --set      store a place; without coordinates the first geocoder match supplies them
+#   --clear    go back to IP auto-location
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-weather-location [--dry-run] [--set <name> [<lat>,<lon>] | --search <text> | --clear]" >&2
+  exit 2
+}
+
+dry_run=()
+if [[ ${1:-} == --dry-run ]]; then dry_run=(--dry-run); shift; fi
+
+config=mercury-config
+command -v "$config" >/dev/null 2>&1 || config="$(dirname -- "$(readlink -f -- "$0")")/mercury-config"
+agent="mercury-shell"
+
+search() {
+  curl -fsS --max-time 6 -A "$agent" -G "https://geocoding-api.open-meteo.com/v1/search" \
+    --data-urlencode "name=$1" --data "count=8" --data "language=en" --data "format=json" |
+    jq -r '.results[]? | [.name, ([.admin1, .country] | map(select(. != null)) | join(", ")), "\(.latitude),\(.longitude)"] | @tsv'
+}
+
+case "${1:-}" in
+  "")
+    "$config" get weather.location 2>/dev/null || echo auto
+    ;;
+  --search)
+    (( $# == 2 )) || usage
+    search "$2"
+    ;;
+  --set)
+    (( $# == 2 || $# == 3 )) || usage
+    name=$2 coords=${3:-}
+    if [[ -z $coords ]]; then
+      coords=$(search "$name" | head -n 1 | cut -f3)
+      [[ -n $coords ]] || { echo "No place called $name" >&2; exit 1; }
+    fi
+    [[ $coords =~ ^(-?[0-9]+(\.[0-9]+)?),(-?[0-9]+(\.[0-9]+)?)$ ]] || { echo "Bad coordinates: $coords (want lat,lon)" >&2; exit 2; }
+    value=$(jq -cn --arg name "$name" --argjson lat "${coords%,*}" --argjson lon "${coords#*,}" \
+      'if ($lat | fabs) <= 90 and ($lon | fabs) <= 180 then {name: $name, latitude: $lat, longitude: $lon} else error("out of range") end') ||
+      { echo "Coordinates out of range: $coords" >&2; exit 2; }
+    "$config" set "${dry_run[@]}" weather.location "$value"
+    ;;
+  --clear)
+    (( $# == 1 )) || usage
+    "$config" unset "${dry_run[@]}" weather.location
+    ;;
+  *) usage ;;
+esac

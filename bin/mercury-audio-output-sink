@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Prints the sink whose volume and mute an output really uses. Port of omarchy-audio-output-sink.
+# A DSP sink (a speaker tuning filter-chain, or EasyEffects) can be the default output without
+# being where loudness lives: its volume changes the level going into the processing. This
+# follows it down to the physical (ALSA or Bluetooth) sink it feeds. With no argument it resolves
+# the current default output. Read-only.
+# Usage: mercury-audio-output-sink [sink-name]
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-audio-output-sink [sink-name]" >&2
+  exit 2
+}
+
+(( $# <= 1 )) || usage
+case "${1:-}" in
+  -h | --help) usage ;;
+  -*) usage ;;
+esac
+
+if ! command -v pactl >/dev/null 2>&1; then
+  echo "mercury-audio-output-sink: needs pactl (install libpulse)" >&2
+  exit 1
+fi
+
+sink="${1:-$(pactl get-default-sink 2>/dev/null || true)}"
+
+if [[ -z $sink || $sink == alsa_output.* || $sink == bluez_output.* ]]; then
+  printf '%s\n' "$sink"
+  exit 0
+fi
+
+# A DSP sink feeds its physical output through a stream of its own; follow that stream down to
+# the sink underneath. pactl translates its headers, so parse them in the C locale.
+downstream="$(LC_ALL=C pactl list sink-inputs 2>/dev/null |
+  awk -v virt="$sink" '
+    BEGIN {
+      output = virt
+      sub(/^effect_input\./, "effect_output.", output)
+    }
+    /^Sink Input #/ {target = ""}
+    /^[[:space:]]*Sink:/ {target = $2}
+    /node\.name = / {
+      name = $0
+      sub(/.*node\.name = "/, "", name)
+      sub(/"$/, "", name)
+      if (target != "" && (name == output || (output == virt && index(name, virt) == 1))) {selected = target; exit}
+      if (target != "" && fallback == "" && index(name, virt) == 1) fallback = target
+    }
+    /application\.name = "EasyEffects"/ {
+      if (virt == "easyeffects_sink" && target != "") {selected = target; exit}
+    }
+    END {
+      if (selected != "") print selected
+      else if (fallback != "") print fallback
+    }' || true)"
+
+if [[ -n $downstream ]]; then
+  name="$(pactl list sinks short 2>/dev/null | awk -v id="$downstream" '$1 == id {print $2; exit}' || true)"
+  if [[ -n $name ]]; then
+    printf '%s\n' "$name"
+    exit 0
+  fi
+fi
+
+# EasyEffects 8 links its output ports straight to the sink's playback ports instead of playing
+# through a stream: follow the port links to the first ALSA or Bluetooth sink.
+if [[ $sink == "easyeffects_sink" ]]; then
+  linked=""
+  if command -v pw-link >/dev/null 2>&1; then
+    linked="$(pw-link -l 2>/dev/null |
+      awk '
+        /^[^ ]/ {src = $0}
+        /^[[:space:]]*\|->/ {
+          if (src ~ /^ee_/ && $2 ~ /^(alsa|bluez)_output\..*:playback_/) {
+            sub(/:playback_.*$/, "", $2); print $2; exit
+          }
+        }' || true)"
+  fi
+
+  # Idle, EasyEffects drops those links: use the output device it is configured to feed.
+  if [[ -z $linked ]]; then
+    configured="$(sed -n 's/^outputDevice=//p' \
+      "${XDG_CONFIG_HOME:-$HOME/.config}/easyeffects/db/easyeffectsrc" 2>/dev/null || true)"
+    if [[ -n $configured ]] && pactl list sinks short 2>/dev/null | awk '{print $2}' | grep -qxF -- "$configured"; then
+      linked="$configured"
+    fi
+  fi
+
+  if [[ -n $linked ]]; then
+    printf '%s\n' "$linked"
+    exit 0
+  fi
+fi
+
+# Nothing resolvable downstream (the DSP sink may be idle): fall back to the sink itself.
+printf '%s\n' "$sink"

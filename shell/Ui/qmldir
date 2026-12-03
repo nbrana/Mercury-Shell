@@ -1,3 +1,32 @@
 module qs.Ui
+singleton UiStyle 1.0 UiStyle.qml
+singleton PanelRegistry 1.0 PanelRegistry.qml
 Card 1.0 Card.qml
 Icon 1.0 Icon.qml
+Panel 1.0 Panel.qml
+PanelRow 1.0 PanelRow.qml
+PanelKeyCatcher 1.0 PanelKeyCatcher.qml
+CursorSurface 1.0 CursorSurface.qml
+PointerMoveGate 1.0 PointerMoveGate.qml
+Button 1.0 Button.qml
+ButtonGroup 1.0 ButtonGroup.qml
+ToggleSwitch 1.0 ToggleSwitch.qml
+Slider 1.0 Slider.qml
+TextField 1.0 TextField.qml
+FilterInput 1.0 FilterInput.qml
+NumberField 1.0 NumberField.qml
+Dropdown 1.0 Dropdown.qml
+SearchableDropdown 1.0 SearchableDropdown.qml
+MultiSelect 1.0 MultiSelect.qml
+ConfirmDialog 1.0 ConfirmDialog.qml
+PopupMenuRow 1.0 PopupMenuRow.qml
+SectionHeader 1.0 SectionHeader.qml
+Separator 1.0 Separator.qml
+ToolTip 1.0 ToolTip.qml
+WheelScroll 1.0 WheelScroll.qml
+PanelHero 1.0 PanelHero.qml
+PanelActionButton 1.0 PanelActionButton.qml
+OverlayWindow 1.0 OverlayWindow.qml
+SpeedDial 1.0 SpeedDial.qml
+SpeedTestOverlay 1.0 SpeedTestOverlay.qml
+SizedImage 1.0 SizedImage.qml

@@ -16,6 +16,38 @@ var STAY_AWAKE = "\uEF59"  // U+EF59 coffee mug, Omarchy StayAwake indicator
 var REMINDER = "\uDB82\uDC8C"  // U+F088C Omarchy Reminder indicator
 var RECORDING = "\uDB83\uDEC2"  // U+F0EC2 Omarchy ScreenRecording indicator
 
+var SUDO = "\uDB81\uDFF5"  // U+F07F5 Omarchy PasswordlessSudo indicator
+var UNLOCKED = "\uF09C"  // U+F09C Omarchy PasswordlessLogin indicator
+var REMOTE = "\uDB82\uDCB9"  // U+F08B9 Omarchy RemoteSession indicator
+
+var CHEVRON_LEFT = "\uF053"  // U+F053 Omarchy tray drawer chevron (start)
+var CHEVRON_RIGHT = "\uF054"  // U+F054 Omarchy tray drawer chevron (end)
+var PAGE_PREV = "\uDB80\uDD41"  // U+F0141 Omarchy calendar previous month
+var PAGE_NEXT = "\uDB80\uDD42"  // U+F0142 Omarchy calendar next month
+var CHECK = "\uF00C"  // U+F00C check mark (tray menus)
+var PIN = "\uF08D"  // U+F08D Omarchy tray pin
+var EYE = "\uF06E"  // U+F06E Omarchy tray show/hide
+var SUBMENU = "\u203A"  // single right-pointing angle quotation mark
+var BACK = "\u2039"  // single left-pointing angle quotation mark
+
+var UPDATE = "\uF021"  // U+F021 Omarchy SystemUpdate
+var CALENDAR = "\uDB80\uDCED"  // U+F00ED Omarchy calendar hero
+var KEYBOARD = "\uDB80\uDF0C"  // U+F030C keyboard (not from Omarchy)
+var MONITOR = "\uDB80\uDF79"  // U+F0379 Omarchy display widget, one screen
+var MONITORS = "\uDB80\uDF7A"  // U+F037A Omarchy display widget, several screens
+var CAMERA = "\uDB80\uDD00"  // U+F0100 Omarchy camera widget
+var WORLD = "\uDB80\uDDE7"  // U+F01E7 Omarchy Elsewhen widget
+var DROPBOX = "\uF16B"  // U+F16B dropbox (Omarchy draws its own logo)
+var MV7_LIVE = "\uED03"  // U+ED03 Omarchy MV7+ widget, live
+var MV7_MUTED = "\uEFC6"  // U+EFC6 Omarchy MV7+ widget, muted
+var TERMINAL = "\uF120"  // U+F120 terminal (command modules)
+
+var MEDIA_PLAY = "\uDB81\uDC0A"  // U+F040A Omarchy media play
+var MEDIA_PAUSE = "\uDB80\uDFE4"  // U+F03E4 Omarchy media pause
+var MEDIA_NEXT = "\uDB81\uDCAD"  // U+F04AD Omarchy media next
+var MEDIA_PREV = "\uDB81\uDCAE"  // U+F04AE Omarchy media previous
+var MUSIC = "\uDB81\uDF5A"  // U+F075A Omarchy media art placeholder
+
 var BT_ON = "\uDB80\uDCAF"  // U+F00AF bluetooth
 var BT_CONNECTED = "\uDB80\uDCB1"  // U+F00B1 bluetooth connected
 var BT_OFF = "\uDB80\uDCB2"  // U+F00B2 bluetooth off

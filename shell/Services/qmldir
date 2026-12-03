@@ -14,3 +14,7 @@ singleton Apps 1.0 Apps.qml
 singleton NightLight 1.0 NightLight.qml
 singleton StayAwake 1.0 StayAwake.qml
 singleton Recording 1.0 Recording.qml
+singleton Media 1.0 Media.qml
+singleton Battery 1.0 Battery.qml
+singleton Toggles 1.0 Toggles.qml
+singleton Updates 1.0 Updates.qml

@@ -2,35 +2,57 @@
   "bar": {
     "height": 32,
     "position": "top",
+    "background": "none",
     "layout": {
       "left": [
-        "menu",
-        "workspaces",
-        "activeWindow"
+        { "id": "menu" },
+        { "id": "workspaces" }
+      ],
+      "centerBegin": [
+        { "id": "indicators" }
       ],
       "center": [
-        "clock"
+        {
+          "id": "clock",
+          "format": "dddd HH:mm",
+          "formatAlt": "d MMMM 'W'ww yyyy",
+          "verticalFormat": "HH\n—\nmm"
+        }
+      ],
+      "centerEnd": [
+        { "id": "elsewhen" },
+        { "id": "weather" },
+        { "id": "systemUpdate" }
       ],
       "right": [
-        "indicators",
-        "tray",
-        "agents",
-        "weather",
-        "audio",
-        "microphone",
-        "bluetooth",
-        "network",
-        "tailscale",
-        "monitor",
-        "power"
-      ]
+        { "id": "tray" },
+        { "id": "camera" },
+        { "id": "keyboardLayout" },
+        { "id": "agents" },
+        { "id": "bluetooth" },
+        { "id": "mv7plus" },
+        { "id": "audio" },
+        { "id": "network" },
+        { "id": "tailscale" },
+        { "id": "dropbox" },
+        { "id": "display" },
+        { "id": "power" }
+      ],
+      "tray": []
     }
+  },
+  "battery": {
+    "lowThreshold": 10,
+    "criticalThreshold": 5
   },
   "idle": {
     "screensaver": 150,
     "lock": 300
   },
   "dock": {
+    "position": "bottom",
+    "visibility": "always",
+    "backdrop": true,
     "pinned": [
       "foot",
       "chromium",

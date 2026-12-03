@@ -1,17 +1,131 @@
 #!/usr/bin/env bash
-# Measure download or upload speed. Wraps omarchy-network-speedtest, which runs Omarchy's speed test
-# client (/usr/lib/omarchy/speedtest, package omarchy-speedtest). The client has no Hyprland calls.
-# Usage: mercury-network-speedtest [down | up]
+# Measure internet speed in one direction, printing a live reading in Mbit/s on each line and the
+# steady-state average last. The speed test overlay reads these lines; in a terminal they scroll.
+# Read-only apart from a scratch file in /dev/shm for upload data, removed on exit.
+#
+# Usage: mercury-network-speedtest [--backend curl|speedtest-cli] [--seconds <n>] down|up
+#   curl (default): parallel transfers to speed.cloudflare.com, sampled from the interface's
+#     byte counters every half second, the way the disk test samples the disk.
+#   speedtest-cli: one final figure from speedtest.net (needs the speedtest-cli package).
+#   MERCURY_SPEEDTEST_BACKEND sets the default backend.
 set -euo pipefail
 
-if (( $# != 1 )) || [[ $1 != down && $1 != up ]]; then
-  echo "Usage: mercury-network-speedtest [down | up]" >&2
+usage() {
+  echo "Usage: mercury-network-speedtest [--backend curl|speedtest-cli] [--seconds <n>] down|up" >&2
   exit 2
+}
+
+backend=${MERCURY_SPEEDTEST_BACKEND:-curl}
+seconds=8
+direction=""
+while (( $# > 0 )); do
+  case "$1" in
+    --backend) (( $# >= 2 )) || usage; backend=$2; shift 2 ;;
+    --seconds) (( $# >= 2 )) || usage; seconds=$2; shift 2 ;;
+    down | up) [[ -z $direction ]] || usage; direction=$1; shift ;;
+    -h | --help) usage ;;
+    *) usage ;;
+  esac
+done
+[[ -n $direction ]] || usage
+[[ $seconds =~ ^[0-9]+$ ]] && (( seconds >= 2 && seconds <= 60 )) || usage
+
+if [[ $backend == speedtest-cli ]]; then
+  command -v speedtest-cli >/dev/null 2>&1 || { echo "Install speedtest-cli for this backend" >&2; exit 1; }
+  if [[ $direction == down ]]; then flag=--no-upload; key=Download; else flag=--no-download; key=Upload; fi
+  out=$(speedtest-cli --simple "$flag" 2>&1) || { echo "${out:-speedtest-cli failed}" | tail -n 1 >&2; exit 1; }
+  awk -v k="$key:" '$1 == k { print $2; found = 1 } END { exit !found }' <<<"$out" ||
+    { echo "speedtest-cli gave no $key figure" >&2; exit 1; }
+  exit 0
+fi
+[[ $backend == curl ]] || usage
+command -v curl >/dev/null 2>&1 || { echo "curl is missing" >&2; exit 1; }
+
+parallel=4
+down_url="https://speed.cloudflare.com/__down?bytes=25000000"
+up_url="https://speed.cloudflare.com/__up"
+
+iface=$(ip route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i <= NF; i++) if ($i == "dev") { print $(i + 1); exit } }' || true)
+[[ -n $iface ]] || { echo "No internet connection" >&2; exit 1; }
+counter=/sys/class/net/$iface/statistics/rx_bytes
+[[ $direction == up ]] && counter=/sys/class/net/$iface/statistics/tx_bytes
+[[ -r $counter ]] || { echo "No traffic counters for $iface" >&2; exit 1; }
+
+workers=()
+chunk=""
+failures=$(mktemp /dev/shm/mercury-speedtest-XXXXXX.fail)
+
+cleanup() {
+  trap '' TERM INT
+  local pid
+  for pid in "${workers[@]+"${workers[@]}"}"; do
+    pkill -TERM -P "$pid" 2>/dev/null || true
+    kill "$pid" 2>/dev/null || true
+  done
+  for pid in "${workers[@]+"${workers[@]}"}"; do wait "$pid" 2>/dev/null || true; done
+  rm -f "$failures" ${chunk:+"$chunk"}
+}
+trap cleanup EXIT
+trap 'exit 143' TERM INT
+
+if [[ $direction == up ]]; then
+  chunk=$(mktemp /dev/shm/mercury-speedtest-XXXXXX.up)
+  head -c 25000000 /dev/urandom >"$chunk"
 fi
 
-if ! command -v omarchy-network-speedtest >/dev/null 2>&1; then
-  echo "omarchy-network-speedtest is missing (it comes with Omarchy's omarchy package)." >&2
+deadline=$(( SECONDS + seconds ))
+worker() {
+  local code
+  while (( SECONDS < deadline )) && kill -0 $$ 2>/dev/null; do
+    code=0
+    if [[ $direction == down ]]; then
+      curl -fsS -o /dev/null --max-time "$seconds" "$down_url" 2>/dev/null || code=$?
+    else
+      curl -fsS -o /dev/null --max-time "$seconds" -X POST -H "Content-Type: application/octet-stream" \
+        --data-binary @"$chunk" "$up_url" 2>/dev/null || code=$?
+    fi
+    # 28 is curl's own time limit, which is how a long transfer ends; anything else is a failure.
+    if (( code != 0 && code != 28 )); then
+      echo "$code" >>"$failures"
+      sleep 0.5
+    fi
+  done
+}
+
+for (( i = 0; i < parallel; i++ )); do
+  worker &
+  workers+=("$!")
+done
+
+now() { local t=${EPOCHREALTIME/,/.}; echo "$t"; }
+read -r before <"$counter"
+t0=$(now)
+first_bytes="" first_time="" last="$before" t_last="$t0" samples=0
+while (( SECONDS < deadline )); do
+  sleep 0.5
+  read -r after <"$counter"
+  t1=$(now)
+  awk -v a="$after" -v b="$last" -v t1="$t1" -v t0="$t_last" 'BEGIN {
+    dt = t1 - t0; r = (dt > 0 && a >= b) ? (a - b) * 8 / 1e6 / dt : 0
+    printf (r < 10 ? "%.1f\n" : "%.0f\n"), r }'
+  samples=$(( samples + 1 ))
+  # The first second is ramp-up (TCP slow start); the average starts after it.
+  if (( samples == 2 )); then first_bytes=$after; first_time=$t1; fi
+  last=$after
+  t_last=$t1
+done
+
+if [[ -n $first_bytes ]]; then
+  total=$(awk -v a="$last" -v b="$first_bytes" -v t1="$t_last" -v t0="$first_time" 'BEGIN {
+    dt = t1 - t0; r = (dt > 0 && a >= b) ? (a - b) * 8 / 1e6 / dt : 0
+    printf (r < 10 ? "%.1f\n" : "%.0f\n"), r }')
+else
+  total=0
+fi
+
+fails=$(wc -l <"$failures")
+if awk -v t="$total" 'BEGIN { exit !(t < 0.05) }' && (( fails > 0 )); then
+  echo "Could not reach the speed test server (speed.cloudflare.com)" >&2
   exit 1
 fi
-
-exec omarchy-network-speedtest "$1"
+echo "$total"

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Install packages from the official repositories: sudo pacman -S --needed. Meant to run in a
+# terminal (menu rows use terminal: true), because sudo asks for a password there.
+# Packages already installed are skipped. A name the repositories do not carry is an error that
+# points at mercury-pkg-aur-add.
+# Usage: mercury-pkg-add [--dry-run] [--noconfirm] <package>...
+# Exit: 0 installed (or nothing to do), 1 pacman failed or a package is unknown, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-pkg-add [--dry-run] [--noconfirm] <package>..." >&2
+  exit 2
+}
+
+dry_run=0
+confirm=()
+pkgs=()
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    --noconfirm) confirm=(--noconfirm) ;;
+    -h | --help) usage ;;
+    -*) usage ;;
+    *)
+      [[ $arg =~ ^[A-Za-z0-9@._+-]+$ ]] || { echo "mercury-pkg-add: invalid package name: $arg" >&2; exit 2; }
+      pkgs+=("$arg")
+      ;;
+  esac
+done
+(( ${#pkgs[@]} > 0 )) || usage
+
+missing=()
+for p in "${pkgs[@]}"; do
+  pacman -Q -- "$p" >/dev/null 2>&1 || missing+=("$p")
+done
+
+if (( ${#missing[@]} == 0 )); then
+  echo "Already installed: ${pkgs[*]}"
+  exit 0
+fi
+
+unknown=()
+for p in "${missing[@]}"; do
+  pacman -Si -- "$p" >/dev/null 2>&1 || pacman -Sg -- "$p" >/dev/null 2>&1 || unknown+=("$p")
+done
+if (( ${#unknown[@]} > 0 )); then
+  echo "Not in the official repositories: ${unknown[*]}" >&2
+  echo "If it is an AUR package: mercury-pkg-aur-add ${unknown[*]}" >&2
+  exit 1
+fi
+
+if (( dry_run )); then
+  echo "would run: sudo pacman -S --needed ${confirm[*]} ${missing[*]}"
+  exit 0
+fi
+
+echo "Installing: ${missing[*]}"
+sudo pacman -S --needed "${confirm[@]}" -- "${missing[@]}"

@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Uninstalls the app behind a desktop entry, for the dock's app grid (Overlays/DockAppGrid.qml
+# runs it in a terminal). Finds the entry's .desktop file in the XDG data dirs, then:
+#   - a Flatpak export      flatpak uninstall <app id>
+#   - a file pacman owns    sudo pacman -Rns <package> (through mercury-pkg-drop when present)
+#   - a file in ~/.local/share/applications that no package owns
+#                           deletes that .desktop file (a hand-made launcher)
+# Asks before it changes anything. --dry-run prints the plan only; --print prints
+# "<kind>\t<target>" (flatpak, pacman, local, none) and exits, for the grid to show.
+# Usage: mercury-dock-uninstall [--dry-run | --print] <desktop-id>
+# Exit: 0 removed (or nothing done), 1 failed or not found, 2 usage.
+set -euo pipefail
+
+mode=run
+
+usage() {
+  echo "Usage: mercury-dock-uninstall [--dry-run | --print] <desktop-id>" >&2
+  exit 2
+}
+
+case "${1:-}" in
+  --dry-run) mode=dry; shift ;;
+  --print) mode=print; shift ;;
+esac
+(($# == 1)) || usage
+id=${1%.desktop}
+[[ $id =~ ^[A-Za-z0-9._+@-]+$ ]] || { echo "mercury-dock-uninstall: invalid desktop id: $1" >&2; exit 2; }
+
+# The first .desktop file for the id, in XDG order (user data first). A desktop id in a
+# subdirectory uses '-' for '/', so both spellings are tried.
+find_desktop() {
+  local dirs dir rel
+  dirs="${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  IFS=: read -r -a list <<<"$dirs"
+  for dir in "${list[@]}"; do
+    [[ -n $dir ]] || continue
+    for rel in "$id.desktop" "${id//-//}.desktop"; do
+      if [[ -f $dir/applications/$rel ]]; then
+        printf '%s\n' "$dir/applications/$rel"
+        return 0
+      fi
+    done
+  done
+  return 1
+}
+
+file=$(find_desktop) || { echo "No desktop entry named $id" >&2; [[ $mode == print ]] && printf 'none\t\n'; exit 1; }
+real=$(readlink -f -- "$file")
+
+kind=none
+target=""
+if [[ $real == */flatpak/exports/share/applications/* ]] && command -v flatpak >/dev/null 2>&1; then
+  kind=flatpak
+  target=$id
+elif pkg=$(pacman -Qqo -- "$real" 2>/dev/null) && [[ -n $pkg ]]; then
+  kind=pacman
+  target=$pkg
+elif [[ $file == "${XDG_DATA_HOME:-$HOME/.local/share}/applications/"* ]]; then
+  kind=local
+  target=$file
+fi
+
+if [[ $mode == print ]]; then
+  printf '%s\t%s\n' "$kind" "$target"
+  exit 0
+fi
+
+case $kind in
+  flatpak) plan=(flatpak uninstall "$target") ;;
+  pacman)
+    if command -v mercury-pkg-drop >/dev/null 2>&1; then
+      plan=(mercury-pkg-drop "$target")
+    else
+      plan=(sudo pacman -Rns "$target")
+    fi
+    ;;
+  local) plan=(rm -f -- "$target") ;;
+  *)
+    echo "Cannot tell what installed $id ($file); remove it with your package manager." >&2
+    exit 1
+    ;;
+esac
+
+echo "Desktop entry: $file"
+printf 'Will run:'
+printf ' %q' "${plan[@]}"
+printf '\n'
+if [[ $mode == dry ]]; then
+  exit 0
+fi
+if [[ ! -t 0 ]]; then
+  echo "Run this in a terminal so it can ask first." >&2
+  exit 1
+fi
+read -r -p "Uninstall $id? [y/N] " answer
+[[ $answer == [yY]* ]] || { echo "Nothing removed."; exit 0; }
+"${plan[@]}"
+command -v update-desktop-database >/dev/null 2>&1 && [[ $kind == local ]] &&
+  update-desktop-database "${XDG_DATA_HOME:-$HOME/.local/share}/applications" >/dev/null 2>&1 || true
+echo "Done."

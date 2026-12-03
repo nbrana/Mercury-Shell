@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Pick a colour from the screen (niri msg pick-color) and copy it as #rrggbb. Port of
+# Omarchy's hyprpicker -a. niri prints "Picked color: rgb(r, g, b)" and "Hex: #rrggbb".
+# Usage: mercury-capture-color
+set -euo pipefail
+
+(($# == 0)) || { echo "Usage: mercury-capture-color" >&2; exit 2; }
+
+notify() {
+  command -v notify-send >/dev/null 2>&1 && notify-send -a Mercury "$@" 2>/dev/null || true
+}
+
+out=$(niri msg pick-color 2>/dev/null) || exit 0
+hex=$(grep -oiE '#[0-9a-f]{6}' <<<"$out" | head -n 1 || true)
+if [[ -z $hex ]]; then
+  # Older niri prints only floats: rgb(0.1, 0.2, 0.3).
+  read -r r g b < <(grep -oE '[0-9]+(\.[0-9]+)?' <<<"$out" | head -n 3 | tr '\n' ' ') || true
+  [[ -n ${b:-} ]] || exit 0
+  hex=$(awk -v r="$r" -v g="$g" -v b="$b" 'BEGIN {
+    if (r <= 1 && g <= 1 && b <= 1) { r *= 255; g *= 255; b *= 255 }
+    printf "#%02x%02x%02x", r + 0.5, g + 0.5, b + 0.5 }')
+fi
+hex=${hex,,}
+
+if command -v wl-copy >/dev/null 2>&1; then
+  printf '%s' "$hex" | wl-copy
+  notify -t 2000 "Colour copied" "$hex"
+else
+  notify "Colour picked" "$hex (wl-clipboard is missing, so it was not copied)"
+fi
+printf '%s\n' "$hex"

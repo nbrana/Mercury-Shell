@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# mercury-niri-notify-weather: show or hide the weather panel on the focused monitor's bar
+# (Super+Ctrl+Alt+W). Port of omarchy-notification-weather, which toggles Omarchy's weather
+# panel. When the shell is not running or the bar has no weather widget, it says so instead.
+# Usage: mercury-niri-notify-weather
+set -euo pipefail
+
+(($# == 0)) || { echo "Usage: mercury-niri-notify-weather" >&2; exit 2; }
+
+if ! command -v qs >/dev/null 2>&1 || ! qs -c mercury ipc call bar togglePanel weather >/dev/null 2>&1; then
+  if command -v notify-send >/dev/null 2>&1; then
+    notify-send -a Mercury -u low "Weather" "The Mercury shell is not running."
+  fi
+  exit 1
+fi

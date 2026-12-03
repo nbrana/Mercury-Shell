@@ -10,6 +10,9 @@ import qs.Commons
 // (default 6500), latitude and longitude (default null). With a location, wlsunset
 // follows the sun between the two temperatures. Without one, the warm temperature holds
 // all day. State persists in ~/.local/state/mercury/night-light ("on" or "off").
+// IPC target `nightlight`: status (JSON {active, running, temperature, dayTemperature,
+// location, installed}), enable, disable, toggle (each returns "on" or "off").
+// Without wlsunset the night light cannot turn on; status says installed:false.
 Singleton {
   id: root
 
@@ -28,6 +31,11 @@ Singleton {
   }
 
   function setActive(value) {
+    // Known to be missing: say what to install instead of starting a process that fails.
+    if (value && Util.commands["wlsunset"] === false) {
+      Util.run(["notify-send", "-a", "Mercury", "Night light", "Install wlsunset to use the night light."])
+      value = false
+    }
     root.active = !!value
     root.persist()
     root.apply()
@@ -80,6 +88,8 @@ Singleton {
     })
   }
 
+  Component.onCompleted: Util.which("wlsunset", null)
+
   FileView {
     id: store
     path: root.stateDir + "/night-light"
@@ -97,6 +107,36 @@ Singleton {
       root.persist()
       Util.run(["notify-send", "-a", "Mercury", "-u", "critical", "Night light stopped",
         "wlsunset exited with code " + exitCode + ". Is wlsunset installed?"])
+    }
+  }
+
+  IpcHandler {
+    target: "nightlight"
+
+    function status(): string {
+      return JSON.stringify({
+        active: root.active,
+        running: sunset.running,
+        temperature: root.warmTemp,
+        dayTemperature: root.dayTemp,
+        location: root.hasLocation ? [root.latitude, root.longitude] : null,
+        installed: Util.has("wlsunset")
+      })
+    }
+
+    function enable(): string {
+      root.setActive(true)
+      return root.active ? "on" : "off"
+    }
+
+    function disable(): string {
+      root.setActive(false)
+      return "off"
+    }
+
+    function toggle(): string {
+      root.toggle()
+      return root.active ? "on" : "off"
     }
   }
 }

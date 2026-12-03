@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# mercury-niri-notify-time: show the time, date and week number as a notification
+# (Super+Ctrl+Alt+T). Port of omarchy-notification-time.
+# Usage: mercury-niri-notify-time
+set -euo pipefail
+
+(($# == 0)) || { echo "Usage: mercury-niri-notify-time" >&2; exit 2; }
+
+# One timestamp feeds every part, so a notification sent at midnight can't mix two days.
+IFS=$'\t' read -r day_time date week < <(date +"%A %H:%M%t%-d %B %Y%t%V")
+body="$date · Week $((10#$week))"
+
+if command -v notify-send >/dev/null 2>&1; then
+  notify-send -a Mercury -u low -i preferences-system-time "$day_time" "$body"
+else
+  echo "$day_time  $body"
+fi

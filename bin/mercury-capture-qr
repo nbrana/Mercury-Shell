@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Decode a QR code in a screen region and copy what it says. Pick a box with slurp; grim
+# captures it and zbarimg decodes it. Only QR codes are tried (other barcode types false-match
+# on dense screens). The value goes to the clipboard marked sensitive, and nowhere else: QR
+# codes often carry secrets (otpauth:// 2FA codes). Port of omarchy-capture-qr.
+# Usage: mercury-capture-qr
+set -euo pipefail
+
+(($# == 0)) || { echo "Usage: mercury-capture-qr" >&2; exit 2; }
+
+notify() {
+  command -v notify-send >/dev/null 2>&1 && notify-send -a Mercury "$@" 2>/dev/null || true
+}
+
+for c in zbarimg grim slurp wl-copy; do
+  if ! command -v "$c" >/dev/null 2>&1; then
+    notify -u critical "QR capture" "$c is missing. Install: mercury-pkg-add zbar grim slurp wl-clipboard"
+    exit 1
+  fi
+done
+
+box=$(slurp 2>/dev/null) || exit 0
+[[ -n $box ]] || exit 0
+
+result=$(grim -g "$box" - | zbarimg -q --raw -Sdisable -Sqrcode.enable - 2>/dev/null) || true
+if [[ -z $result ]]; then
+  notify -u critical "No QR code found" "Select the whole code, with a little margin around it"
+  exit 1
+fi
+
+printf '%s' "$result" | wl-copy --sensitive
+notify -t 2000 "QR code copied" "The decoded text is on the clipboard"

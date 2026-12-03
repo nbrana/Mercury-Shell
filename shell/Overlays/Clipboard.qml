@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -10,8 +12,10 @@ import qs.Ui
 // Toggle: `qs -c mercury ipc call clipboard toggle` (niri binds it to Super+Ctrl+V).
 // Typing filters the list. Up/Down/PageUp/PageDown/Home/End move. Return copies the
 // entry and pastes it into the focused window with Shift+Insert, as Omarchy does.
-// Shift+Return only copies. Delete removes the entry. Shift+Delete twice clears all.
-// Escape clears the filter, then closes.
+// Shift+Return only copies. Alt+Return opens the entry in its default app (images in the
+// image viewer, text in the editor). Delete removes the entry. Shift+Delete twice clears
+// all. Escape clears the filter, then closes. Without cliphist the card says to install it.
+// Recording (and skipping password-manager copies) is ClipHistory's job.
 Item {
   id: root
 
@@ -84,6 +88,13 @@ Item {
     })
   }
 
+  function openSelected() {
+    var row = root.rows[root.selectedIndex]
+    if (!row) return
+    root.close()
+    ClipHistory.open(row.id)
+  }
+
   function removeSelected() {
     var row = root.rows[root.selectedIndex]
     if (row) ClipHistory.remove(row.id)
@@ -111,6 +122,8 @@ Item {
       root.move(-root.rows.length)
     } else if (event.key === Qt.Key_End) {
       root.move(root.rows.length)
+    } else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && (event.modifiers & Qt.AltModifier)) {
+      root.openSelected()
     } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
       root.activate(shift)
     } else if (event.key === Qt.Key_Delete) {
@@ -209,7 +222,7 @@ Item {
         textFormat: Text.PlainText
         text: root.clearArmed
           ? "Press Shift+Delete again to clear the whole history"
-          : "Return paste   Shift+Return copy   Delete remove   Shift+Delete x2 clear   Esc close"
+          : "Return paste   Shift+Return copy   Alt+Return open   Delete remove   Shift+Delete x2 clear   Esc close"
         color: root.clearArmed ? Theme.urgent : Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize - 1
@@ -239,14 +252,24 @@ Item {
           radius: Theme.radius
           color: row.index === root.selectedIndex ? Theme.surface : "transparent"
 
-          Text {
+          Icon {
+            id: kindIcon
             anchors.left: parent.left
+            anchors.leftMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            visible: row.modelData.image !== ""
+            glyph: "\u{f02e9}"
+            color: Theme.muted
+          }
+
+          Text {
+            anchors.left: kindIcon.visible ? kindIcon.right : parent.left
             anchors.right: parent.right
             anchors.leftMargin: 10
             anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
-            text: row.modelData.preview
+            text: row.modelData.image !== "" ? "Image (" + row.modelData.image + ")  " + row.modelData.preview.replace(/^\[\[ binary data /, "").replace(/ \]\]$/, "") : row.modelData.preview
             color: Theme.foreground
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSize
@@ -269,7 +292,8 @@ Item {
         anchors.centerIn: list
         visible: root.rows.length === 0
         textFormat: Text.PlainText
-        text: ClipHistory.entries.length === 0 ? "Clipboard history is empty" : "No entries match"
+        text: !ClipHistory.available ? "Install cliphist to keep a clipboard history"
+          : (ClipHistory.entries.length === 0 ? "Clipboard history is empty" : "No entries match")
         color: Theme.muted
         font.family: Theme.fontFamily
         font.pixelSize: Theme.fontSize

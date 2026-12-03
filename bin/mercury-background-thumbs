@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Preview images for the background switcher, the image picker and the lock screen. For each
+# path given (or each line on stdin with -), prints one line:
+#   <path>\t<preview>
+# A still image is its own preview. A video gets a JPEG frame from ffmpegthumbnailer, cached
+# in ~/.cache/mercury/thumbs/ under a key of its path, size and mtime; the preview is empty
+# when ffmpegthumbnailer is missing or fails, and the caller shows a placeholder.
+# Usage: mercury-background-thumbs [--size N] <path>... | -
+#        mercury-background-thumbs --has-video-support   (exit 0 when ffmpegthumbnailer exists)
+set -euo pipefail
+
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/mercury/thumbs"
+size=1024
+
+usage() {
+  echo "Usage: mercury-background-thumbs [--size N] <path>... | -" >&2
+  exit 2
+}
+
+is_video() {
+  local ext=${1##*.}
+  case ${ext,,} in
+    mp4 | m4v | mov | webm | mkv | avi) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+thumb_for() {
+  local path=$1 key out tmp
+  if ! is_video "$path"; then
+    printf '%s\t%s\n' "$path" "$path"
+    return
+  fi
+  if ! command -v ffmpegthumbnailer >/dev/null 2>&1 || [[ ! -f $path ]]; then
+    printf '%s\t\n' "$path"
+    return
+  fi
+  key=$(printf '%s\n%s\n%s' "$path" "$size" "$(stat -Lc '%s:%Y' -- "$path")" | sha256sum | cut -d ' ' -f 1)
+  out="$cache/$key.jpg"
+  if [[ ! -s $out && ! -e $out.failed ]]; then
+    mkdir -p -- "$cache"
+    tmp=$(mktemp "$cache/.thumb-XXXXXX.jpg")
+    if timeout -k 2 10 ffmpegthumbnailer -i "$path" -o "$tmp" -s "$size" -q 8 >/dev/null 2>&1 && [[ -s $tmp ]]; then
+      mv -f -- "$tmp" "$out"
+    else
+      rm -f -- "$tmp"
+      : >"$out.failed"
+    fi
+  fi
+  if [[ -s $out ]]; then
+    printf '%s\t%s\n' "$path" "$out"
+  else
+    printf '%s\t\n' "$path"
+  fi
+}
+
+case "${1:-}" in
+  --has-video-support)
+    (($# == 1)) || usage
+    command -v ffmpegthumbnailer >/dev/null 2>&1
+    exit
+    ;;
+  --size)
+    (($# >= 3)) || usage
+    [[ $2 =~ ^[1-9][0-9]{1,4}$ ]] || usage
+    size=$2
+    shift 2
+    ;;
+  "") usage ;;
+esac
+
+if [[ $1 == - ]]; then
+  (($# == 1)) || usage
+  while IFS= read -r line; do
+    [[ -n $line ]] && thumb_for "$line"
+  done
+else
+  for path in "$@"; do
+    thumb_for "$path"
+  done
+fi

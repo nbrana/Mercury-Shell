@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
 
-# Sets the desktop background: writes the absolute path of an image to
-# ~/.config/mercury/theme/background, which the shell's Background overlay watches.
-# Usage: mercury-background-set <image-path>
+# Sets the desktop background: writes the absolute path of an image or a video to
+# ~/.config/mercury/theme/background, which the shell's Background overlay watches (it
+# plays videos through Qt Multimedia when qt6-multimedia is installed, and shows a still
+# frame otherwise). --dry-run prints the path it would write.
+# Usage: mercury-background-set [--dry-run] <image-or-video-path>
 set -euo pipefail
 export LC_ALL=C
 
 STATE="$HOME/.config/mercury/theme"
 
-if [[ -z ${1:-} ]]; then
-  echo "Usage: mercury-background-set <image-path>" >&2
-  exit 1
+dry_run=0
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=1
+  shift
+fi
+if [[ -z ${1:-} || $# -ne 1 ]]; then
+  echo "Usage: mercury-background-set [--dry-run] <image-or-video-path>" >&2
+  exit 2
 fi
 if [[ ! -f $1 ]]; then
   echo "No such file: $1" >&2
@@ -22,9 +29,9 @@ path=$(realpath -s -e -- "$1")
 ext=${path##*.}
 ext=${ext,,}
 case $ext in
-  jpg | jpeg | png | webp | gif | bmp) ;;
+  jpg | jpeg | png | webp | gif | bmp | mp4 | m4v | mov | webm | mkv | avi) ;;
   *)
-    echo "Not an image file: $path" >&2
+    echo "Not an image or video file: $path" >&2
     exit 1
     ;;
 esac
@@ -33,5 +40,9 @@ if [[ $path == *$'\n'* ]]; then
   exit 1
 fi
 
+if ((dry_run)); then
+  printf 'would write %s to %s\n' "$path" "$STATE/background"
+  exit 0
+fi
 mkdir -p -- "$STATE"
 printf '%s\n' "$path" >"$STATE/background"

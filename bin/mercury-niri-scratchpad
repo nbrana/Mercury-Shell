@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# mercury-niri-scratchpad: a scratchpad as a niri named workspace (Hyprland's special
+# workspace). Super+S shows or hides it, Super+Alt+S sends the focused window there.
+# The workspace is named on first use: the empty workspace niri keeps at the end of the
+# focused monitor gets the name, so numbered workspaces keep their numbers. Showing it moves
+# it to the focused monitor first. mercury-niri-console uses this with --name console.
+#   toggle   show the workspace, or go back to the previous one when it is showing
+#   show | hide
+#   move     send the focused window there without following it
+#   status   prints shown, hidden or none
+# Usage: mercury-niri-scratchpad [--name NAME] toggle|show|hide|move|status
+set -euo pipefail
+
+NAME=scratch
+
+usage() {
+  echo "Usage: mercury-niri-scratchpad [--name NAME] toggle|show|hide|move|status" >&2
+  exit 2
+}
+
+for tool in niri jq; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "mercury-niri-scratchpad: needs $tool" >&2
+    exit 1
+  fi
+done
+
+if [[ ${1:-} == --name ]]; then
+  (($# >= 2)) || usage
+  NAME="$2"
+  shift 2
+fi
+[[ $NAME =~ ^[A-Za-z][A-Za-z0-9_-]{0,31}$ ]] || {
+  echo "mercury-niri-scratchpad: bad workspace name: $NAME" >&2
+  exit 2
+}
+(($# == 1)) || usage
+
+act() { niri msg action "$@" >/dev/null; }
+
+workspaces() { niri msg -j workspaces; }
+
+# Fields of the named workspace: "<output> <is_focused>", or nothing.
+named() {
+  workspaces | jq -r --arg n "$NAME" '.[] | select(.name == $n) | "\(.output) \(.is_focused)"' | head -n 1
+}
+
+focused_output() {
+  workspaces | jq -r '.[] | select(.is_focused) | .output' | head -n 1
+}
+
+# Names the empty workspace at the end of the focused monitor, unless the name exists.
+ensure() {
+  [[ -n $(named) ]] && return 0
+  local out idx
+  out=$(focused_output)
+  idx=$(workspaces | jq -r --arg o "$out" \
+    '[.[] | select(.output == $o and .name == null and .active_window_id == null)] | max_by(.idx) | .idx // empty')
+  if [[ -z $idx ]]; then
+    echo "mercury-niri-scratchpad: no empty workspace on $out to name" >&2
+    exit 1
+  fi
+  act set-workspace-name --workspace "$idx" "$NAME"
+}
+
+show() {
+  ensure
+  local out ws_out focused
+  out=$(focused_output)
+  read -r ws_out focused <<<"$(named)"
+  [[ $focused == true ]] && return 0
+  if [[ -n $out && $ws_out != "$out" ]]; then
+    act move-workspace-to-monitor --reference "$NAME" "$out"
+  fi
+  act focus-workspace "$NAME"
+}
+
+hide() {
+  local focused
+  read -r _ focused <<<"$(named)"
+  [[ $focused == true ]] && act focus-workspace-previous
+  return 0
+}
+
+case "$1" in
+  status)
+    state=$(named)
+    if [[ -z $state ]]; then echo none
+    elif [[ ${state##* } == true ]]; then echo shown
+    else echo hidden
+    fi
+    ;;
+  show) show ;;
+  hide) hide ;;
+  toggle)
+    state=$(named)
+    if [[ -n $state && ${state##* } == true ]]; then hide; else show; fi
+    ;;
+  move)
+    if [[ $(niri msg -j focused-window) == null ]]; then
+      echo "mercury-niri-scratchpad: no focused window" >&2
+      exit 1
+    fi
+    ensure
+    act move-window-to-workspace --focus false "$NAME"
+    ;;
+  *) usage ;;
+esac

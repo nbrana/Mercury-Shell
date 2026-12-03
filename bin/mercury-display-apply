@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Changes a display's mode, scale, rotation or position for the display panel: applies it
+# at once through `niri msg output`, then saves it with mercury-monitor-set (which writes
+# ~/.config/mercury/niri/outputs.kdl and reloads niri). When mercury-monitor-set cannot save a
+# field (an older one without --transform, say) the change still holds for this session, and
+# the script exits 3 with a note on stderr. Port of omarchy-hyprland-monitor-{scaling,
+# resolution,rotate,layout}.
+#
+# Usage:
+#   mercury-display-apply [--dry-run] set <output> [--mode WxH[@R]] [--scale S]
+#                         [--transform normal|90|180|270] [--position X,Y]
+#   mercury-display-apply [--dry-run] layout <output>=X,Y [<output>=X,Y ...]
+# Positions are niri logical pixels. Rotation is counter-clockwise, as niri counts it.
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'EOF'
+Usage: mercury-display-apply [--dry-run] set <output> [--mode WxH[@R]] [--scale S]
+                             [--transform normal|90|180|270] [--position X,Y]
+       mercury-display-apply [--dry-run] layout <output>=X,Y [<output>=X,Y ...]
+EOF
+  exit 2
+}
+
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+BIN_DIR=$(dirname -- "$SELF")
+
+dry_run=false
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=true
+  shift
+fi
+(( $# >= 1 )) || usage
+cmd=$1
+shift
+
+command -v niri >/dev/null 2>&1 || { echo "mercury-display-apply: needs niri" >&2; exit 1; }
+
+monitor_set() {
+  if [[ -x $BIN_DIR/mercury-monitor-set ]]; then
+    echo "$BIN_DIR/mercury-monitor-set"
+  else
+    command -v mercury-monitor-set || true
+  fi
+}
+
+run() {
+  if [[ $dry_run == true ]]; then
+    printf 'would run:'
+    printf ' %q' "$@"
+    printf '\n'
+    return 0
+  fi
+  "$@"
+}
+
+valid_output() {
+  [[ $1 =~ ^[A-Za-z0-9._-]+$ ]]
+}
+
+unsaved=0
+
+# save <output> <flag> <value>: persist one field; a refusal leaves the live change in place.
+save() {
+  local tool
+  tool=$(monitor_set)
+  if [[ -z $tool ]]; then
+    echo "mercury-display-apply: mercury-monitor-set is missing; $1 changed for this session only" >&2
+    unsaved=1
+    return 0
+  fi
+  if [[ $dry_run == true ]]; then
+    run "$tool" "$1" "$2" "$3"
+    return 0
+  fi
+  if ! "$tool" "$1" "$2" "$3" >/dev/null 2>&1; then
+    echo "mercury-display-apply: could not save $2 for $1; it holds for this session only" >&2
+    unsaved=1
+  fi
+}
+
+case "$cmd" in
+  set)
+    (( $# >= 3 )) || usage
+    name=$1
+    shift
+    valid_output "$name" || usage
+    mode="" scale="" transform="" pos=""
+    while (( $# > 0 )); do
+      case "$1" in
+        --mode) (( $# >= 2 )) || usage; mode=$2; shift 2 ;;
+        --scale) (( $# >= 2 )) || usage; scale=$2; shift 2 ;;
+        --transform) (( $# >= 2 )) || usage; transform=$2; shift 2 ;;
+        --position) (( $# >= 2 )) || usage; pos=$2; shift 2 ;;
+        *) usage ;;
+      esac
+    done
+    [[ -z $mode || $mode =~ ^[0-9]+x[0-9]+(@[0-9]+(\.[0-9]+)?)?$ ]] || usage
+    [[ -z $scale || $scale =~ ^[0-9]+(\.[0-9]+)?$ ]] || usage
+    [[ -z $pos || $pos =~ ^-?[0-9]+,-?[0-9]+$ ]] || usage
+    case "$transform" in
+      "" | normal | 90 | 180 | 270) ;;
+      0) transform=normal ;;
+      *) usage ;;
+    esac
+
+    if [[ -n $mode ]]; then
+      run niri msg output "$name" mode "$mode"
+    fi
+    if [[ -n $scale ]]; then
+      run niri msg output "$name" scale "$scale"
+    fi
+    if [[ -n $transform ]]; then
+      run niri msg output "$name" transform "$transform"
+    fi
+    if [[ -n $pos ]]; then
+      run niri msg output "$name" position set -- "${pos%,*}" "${pos#*,}"
+    fi
+
+    [[ -z $mode ]] || save "$name" --mode "$mode"
+    [[ -z $scale ]] || save "$name" --scale "$scale"
+    [[ -z $transform ]] || save "$name" --transform "$transform"
+    [[ -z $pos ]] || save "$name" --position "$pos"
+    ;;
+  layout)
+    (( $# >= 1 )) || usage
+    for arg in "$@"; do
+      [[ $arg =~ ^[A-Za-z0-9._-]+=-?[0-9]+,-?[0-9]+$ ]] || usage
+    done
+    # Live first, all at once, so the arrangement never passes through an overlap.
+    for arg in "$@"; do
+      name=${arg%%=*}
+      pos=${arg#*=}
+      run niri msg output "$name" position set -- "${pos%,*}" "${pos#*,}"
+    done
+    for arg in "$@"; do
+      save "${arg%%=*}" --position "${arg#*=}"
+    done
+    ;;
+  -h | --help) usage ;;
+  *) usage ;;
+esac
+
+if (( unsaved )); then
+  exit 3
+fi

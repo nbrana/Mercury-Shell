@@ -1,644 +1,543 @@
 // Menu tree for the Mercury menu (Menu/Menu.qml). Ported from Omarchy's
-// default/omarchy/omarchy-menu.jsonc, limited to the areas Mercury ships.
+// default/omarchy/omarchy-menu.jsonc. Not ported (out of scope or Hyprland-only): web apps,
+// gaming, the Windows VM, dictation, transcode, Omarchy self-update and channels, plugins,
+// region editions, crash capture, the workspace layout and 1-window ratio (niri has one
+// layout), touchpad haptics, factory reset and the Omarchy-repo-only packages.
 // JSONC: // and /* */ comments and trailing commas are allowed.
 //
-// IDs are object keys. Dotted IDs define the hierarchy: `setup.default.browser`
-// sits under `setup.default`, which sits under `setup`. A node with no action,
-// mode, provider or list is a submenu.
+// Your own rows go in ~/.config/mercury/menu.json, merged over this file: a key with an
+// object adds a node or overrides fields of one; a key set to null removes that node and
+// everything under it. Example: { "learn.mine": { "label": "My Notes", "action": ["xdg-open", "https://example.com"] } }
+//
+// IDs are object keys. Dotted IDs define the tree: `setup.default.browser` sits under
+// `setup.default`. A node with children is a submenu; otherwise its kind comes from the
+// first of mode, provider, list, action, op it has.
 //
 // Fields:
-//   label      text shown in the row (required)
-//   icon       Nerd Font glyph
-//   action     argv list run when chosen. Never a shell string.
-//   list       argv list whose stdout gives the choices, one per line. A line
-//              may be "label<TAB>value"; the value is what gets applied.
-//   apply      argv list run with the chosen value appended. Used with `list`.
-//   mode       internal view: "keybindings" reads the niri config.
-//   provider   internal view: "apps" lists desktop applications.
-//   terminal   true runs the command in a terminal window (sudo prompts, output).
+//   label       row text (required)            icon     Nerd Font glyph
+//   description second line of the row         title    header text when the submenu is open
+//   aliases     extra names for `menu open <name>`; searchable too
+//   action      argv list run when chosen. Never a shell string; values go in as "$1".
+//   terminal    true runs the action (or a list's apply) in a terminal that waits for Enter.
+//               Every row that needs root uses it, so sudo asks there.
+//   op          a built-in action, with `args`: config.set <path> <value>, config.unset <path>,
+//               flag.set <name> <bool>, flag.toggle <name>, nightlight.toggle,
+//               stayawake.toggle, dnd.toggle, reminders.show, reminders.clear,
+//               menu.open <id>, launcher
+//   list        argv whose stdout gives the choices, one per line ("label<TAB>value" or a value)
+//   apply       argv run with the chosen value appended (for `list`)
+//   current     argv printing the current value; that choice gets a ✓
+//   volatile    true re-runs `list` each time (otherwise it is cached while the menu is open)
+//   mode        "keybindings": niri's binds, or with `list`, "keys<TAB>description" lines
+//   provider    "apps": the application list
+//   alt         id of a hidden row that replaces this one while Alt is held
+//   hidden      true leaves the row out of its submenu (it still opens by id or alias)
+//   when        condition; the row is hidden when it is false
+//   checked     condition; the row gets a ✓ when it is true
+//   disabled    condition; when true the row is dimmed, gets a ✓ and cannot be chosen
+//               (install rows use it for software already installed)
+//
+// Conditions. All of them for every row are evaluated in one batch when the menu opens:
+// process checks run in parallel (3 s timeout each) and package checks in one pacman call.
+//   ["argv", ...]                 true when the command exits 0
+//   {"run": [...]}                the same
+//   {"cmd": "name"}               the command is on PATH
+//   {"file": "~/x"} {"dir": "/x"} {"exists": "~/x"} {"glob": "~/x/*.desktop"}
+//   {"pkg": "name" | [names]}     every package is installed     {"anyPkg": [...]} any is
+//   {"hw": "laptop|battery|webcam|touchpad|touchscreen|fingerprint|hybrid-gpu|x86|efi"}
+//   {"config": "dock.position", "eq"|"ne"|"in": value, "default": value}   shell setting
+//   {"bar": "clock.format", "eq": ..., "default": ...}   a bar widget's setting
+//   {"flag": "bar-off"}           a Toggles flag (~/.local/state/mercury/toggles/)
+//   {"state": "nightlight|stayawake|dnd|reminders|bar-vertical"}
+//   {"not": c} {"all": [c, ...]} {"any": [c, ...]}
+//
+// Scripts can use the menu as a picker: bin/mercury-pick (select, multi-select, input).
 {
-  "apps": {
-    "icon": "󰀻",
-    "label": "Apps",
-    "provider": "apps"
-  },
-  "appearance": {
-    "icon": "󰏘",
-    "label": "Appearance"
-  },
-  "appearance.theme": {
-    "icon": "󰸌",
-    "label": "Theme",
-    "list": [
-      "mercury-theme-list"
-    ],
-    "apply": [
-      "mercury-theme-set"
-    ]
-  },
-  "appearance.background": {
-    "icon": "",
-    "label": "Background"
-  },
-  "appearance.background.next": {
-    "icon": "",
-    "label": "Next",
-    "action": [
-      "mercury-background-next"
-    ]
-  },
-  "appearance.background.choose": {
-    "icon": "",
-    "label": "Choose",
-    "list": [
-      "mercury-background-list"
-    ],
-    "apply": [
-      "mercury-background-set"
-    ]
-  },
-  "appearance.font": {
-    "icon": "",
-    "label": "Font",
-    "list": [
-      "mercury-font-list"
-    ],
-    "apply": [
-      "mercury-font-set"
-    ]
-  },
-  "appearance.icons": {
-    "icon": "󰠱",
-    "label": "Icons",
-    "list": [
-      "mercury-icons-list"
-    ],
-    "apply": [
-      "mercury-icons-set"
-    ]
-  },
-  "trigger": {
-    "icon": "󱓞",
-    "label": "Trigger"
-  },
-  "trigger.toggle": {
-    "icon": "󰔎",
-    "label": "Toggles",
-    "action": [
-      "qs",
-      "-c",
-      "mercury",
-      "ipc",
-      "call",
-      "toggles",
-      "toggle"
-    ]
-  },
-  "trigger.capture": {
-    "icon": "",
-    "label": "Capture"
-  },
-  "trigger.capture.screenshot": {
-    "icon": "",
-    "label": "Screenshot"
-  },
-  "trigger.capture.screenshot.screen": {
-    "icon": "",
-    "label": "Screen",
-    "action": [
-      "qs",
-      "-c",
-      "mercury",
-      "ipc",
-      "call",
-      "capture",
-      "screenshot",
-      "screen"
-    ]
-  },
-  "trigger.capture.screenshot.window": {
-    "icon": "",
-    "label": "Window",
-    "action": [
-      "qs",
-      "-c",
-      "mercury",
-      "ipc",
-      "call",
-      "capture",
-      "screenshot",
-      "window"
-    ]
-  },
-  "trigger.capture.screenshot.region": {
-    "icon": "",
-    "label": "Region",
-    "action": [
-      "qs",
-      "-c",
-      "mercury",
-      "ipc",
-      "call",
-      "capture",
-      "screenshot",
-      "region"
-    ]
-  },
-  "trigger.capture.record": {
-    "icon": "",
-    "label": "Screenrecord",
-    "action": [
-      "qs",
-      "-c",
-      "mercury",
-      "ipc",
-      "call",
-      "capture",
-      "record"
-    ]
-  },
-  "learn": {
-    "icon": "󰧑",
-    "label": "Learn"
-  },
-  "learn.keybindings": {
-    "icon": "",
-    "label": "Keybindings",
-    "mode": "keybindings"
-  },
-  "setup": {
-    "icon": "",
-    "label": "Setup"
-  },
-  "setup.default": {
-    "icon": "",
-    "label": "Default Apps"
-  },
-  "setup.default.browser": {
-    "icon": "",
-    "label": "Browser"
-  },
-  "setup.default.browser.chromium": {
-    "icon": "",
-    "label": "Chromium",
-    "action": [
-      "mercury-default-app-browser",
-      "chromium"
-    ]
-  },
-  "setup.default.browser.chrome": {
-    "icon": "󰊯",
-    "label": "Chrome",
-    "action": [
-      "mercury-default-app-browser",
-      "chrome"
-    ]
-  },
-  "setup.default.browser.brave": {
-    "icon": "󰖟",
-    "label": "Brave",
-    "action": [
-      "mercury-default-app-browser",
-      "brave"
-    ]
-  },
-  "setup.default.browser.brave-origin": {
-    "icon": "󰖟",
-    "label": "Brave Origin",
-    "action": [
-      "mercury-default-app-browser",
-      "brave-origin"
-    ]
-  },
-  "setup.default.browser.edge": {
-    "icon": "󰇩",
-    "label": "Edge",
-    "action": [
-      "mercury-default-app-browser",
-      "edge"
-    ]
-  },
-  "setup.default.browser.firefox": {
-    "icon": "",
-    "label": "Firefox",
-    "action": [
-      "mercury-default-app-browser",
-      "firefox"
-    ]
-  },
-  "setup.default.browser.zen": {
-    "icon": "󰖟",
-    "label": "Zen",
-    "action": [
-      "mercury-default-app-browser",
-      "zen"
-    ]
-  },
-  "setup.default.browser.ladybird": {
-    "icon": "",
-    "label": "Ladybird",
-    "action": [
-      "mercury-default-app-browser",
-      "ladybird"
-    ]
-  },
-  "setup.default.terminal": {
-    "icon": "",
-    "label": "Terminal"
-  },
-  "setup.default.terminal.foot": {
-    "icon": "",
-    "label": "Foot",
-    "action": [
-      "mercury-default-app-terminal",
-      "foot"
-    ]
-  },
-  "setup.default.terminal.alacritty": {
-    "icon": "",
-    "label": "Alacritty",
-    "action": [
-      "mercury-default-app-terminal",
-      "alacritty"
-    ]
-  },
-  "setup.default.terminal.ghostty": {
-    "icon": "",
-    "label": "Ghostty",
-    "action": [
-      "mercury-default-app-terminal",
-      "ghostty"
-    ]
-  },
-  "setup.default.terminal.kitty": {
-    "icon": "",
-    "label": "Kitty",
-    "action": [
-      "mercury-default-app-terminal",
-      "kitty"
-    ]
-  },
-  "setup.default.editor": {
-    "icon": "",
-    "label": "Editor"
-  },
-  "setup.default.editor.nvim": {
-    "icon": "",
-    "label": "Neovim",
-    "action": [
-      "mercury-default-app-editor",
-      "nvim"
-    ]
-  },
-  "setup.default.editor.vim": {
-    "icon": "",
-    "label": "Vim",
-    "action": [
-      "mercury-default-app-editor",
-      "vim"
-    ]
-  },
-  "setup.default.editor.helix": {
-    "icon": "",
-    "label": "Helix",
-    "action": [
-      "mercury-default-app-editor",
-      "helix"
-    ]
-  },
-  "setup.default.editor.code": {
-    "icon": "",
-    "label": "VSCode",
-    "action": [
-      "mercury-default-app-editor",
-      "code"
-    ]
-  },
-  "setup.default.editor.zed": {
-    "icon": "",
-    "label": "Zed",
-    "action": [
-      "mercury-default-app-editor",
-      "zed"
-    ]
-  },
-  "setup.default.editor.cursor": {
-    "icon": "",
-    "label": "Cursor",
-    "action": [
-      "mercury-default-app-editor",
-      "cursor"
-    ]
-  },
-  "setup.default.editor.subl": {
-    "icon": "",
-    "label": "Sublime Text",
-    "action": [
-      "mercury-default-app-editor",
-      "subl"
-    ]
-  },
-  "setup.network": {
-    "icon": "󰛳",
-    "label": "Network"
-  },
-  "setup.network.dns": {
-    "icon": "󰇖",
-    "label": "DNS"
-  },
-  "setup.network.dns.dhcp": {
-    "icon": "󰩟",
-    "label": "DHCP",
-    "action": [
-      "mercury-network-dns",
-      "set",
-      "DHCP"
-    ],
-    "terminal": true
-  },
-  "setup.network.dns.cloudflare": {
-    "icon": "󰅟",
-    "label": "Cloudflare",
-    "action": [
-      "mercury-network-dns",
-      "set",
-      "Cloudflare"
-    ],
-    "terminal": true
-  },
-  "setup.network.dns.google": {
-    "icon": "󰊭",
-    "label": "Google",
-    "action": [
-      "mercury-network-dns",
-      "set",
-      "Google"
-    ],
-    "terminal": true
-  },
-  "setup.network.band": {
-    "icon": "󰛳",
-    "label": "Wi-Fi Band"
-  },
-  "setup.network.band.auto": {
-    "icon": "󰛳",
-    "label": "Auto",
-    "action": [
-      "mercury-network-band",
-      "auto"
-    ]
-  },
-  "setup.network.band.2g": {
-    "icon": "󰛳",
-    "label": "2.4 GHz",
-    "action": [
-      "mercury-network-band",
-      "2.4"
-    ]
-  },
-  "setup.network.band.5g": {
-    "icon": "󰛳",
-    "label": "5 GHz",
-    "action": [
-      "mercury-network-band",
-      "5"
-    ]
-  },
-  "setup.network.band.6g": {
-    "icon": "󰛳",
-    "label": "6 GHz",
-    "action": [
-      "mercury-network-band",
-      "6"
-    ]
-  },
-  "setup.network.firewall": {
-    "icon": "󰛳",
-    "label": "Firewall"
-  },
-  "setup.network.firewall.status": {
-    "icon": "󰛳",
-    "label": "Status",
-    "action": [
-      "mercury-network-firewall",
-      "status"
-    ],
-    "terminal": true
-  },
-  "setup.network.firewall.setup": {
-    "icon": "󰛳",
-    "label": "Set Up",
-    "action": [
-      "mercury-network-firewall",
-      "setup"
-    ],
-    "terminal": true
-  },
-  "setup.network.speedtest": {
-    "icon": "󰓅",
-    "label": "Speed Test"
-  },
-  "setup.network.speedtest.down": {
-    "icon": "󰓅",
-    "label": "Download",
-    "action": [
-      "mercury-network-speedtest",
-      "down"
-    ],
-    "terminal": true
-  },
-  "setup.network.speedtest.up": {
-    "icon": "󰓅",
-    "label": "Upload",
-    "action": [
-      "mercury-network-speedtest",
-      "up"
-    ],
-    "terminal": true
-  },
-  "setup.security": {
-    "icon": "",
-    "label": "Security"
-  },
-  "setup.security.fingerprint": {
-    "icon": "󰈷",
-    "label": "Fingerprint",
-    "action": [
-      "mercury-security-fingerprint",
-      "setup"
-    ],
-    "terminal": true
-  },
-  "setup.security.fido2": {
-    "icon": "",
-    "label": "FIDO2",
-    "action": [
-      "mercury-security-fido2",
-      "setup"
-    ],
-    "terminal": true
-  },
-  "setup.security.ssh-agent": {
-    "icon": "󰣀",
-    "label": "SSH Agent"
-  },
-  "setup.security.ssh-agent.enable": {
-    "icon": "󰣀",
-    "label": "Enable",
-    "action": [
-      "mercury-security-ssh-agent",
-      "enable"
-    ],
-    "terminal": true
-  },
-  "setup.security.ssh-agent.disable": {
-    "icon": "󰣀",
-    "label": "Disable",
-    "action": [
-      "mercury-security-ssh-agent",
-      "disable"
-    ],
-    "terminal": true
-  },
-  "setup.security.sudo": {
-    "icon": "󰟵",
-    "label": "Passwordless Sudo"
-  },
-  "setup.security.sudo.on": {
-    "icon": "󰟵",
-    "label": "On for 60 Minutes",
-    "action": [
-      "mercury-security-sudo",
-      "on",
-      "60"
-    ],
-    "terminal": true
-  },
-  "setup.security.sudo.off": {
-    "icon": "󰟵",
-    "label": "Off",
-    "action": [
-      "mercury-security-sudo",
-      "off"
-    ],
-    "terminal": true
-  },
-  "setup.dotfiles": {
-    "icon": "",
-    "label": "Dotfiles"
-  },
-  "setup.dotfiles.list": {
-    "icon": "",
-    "label": "List",
-    "action": [
-      "mercury-dotfiles-list"
-    ],
-    "terminal": true
-  },
-  "setup.dotfiles.install": {
-    "icon": "",
-    "label": "Install",
-    "action": [
-      "mercury-dotfiles-install"
-    ],
-    "terminal": true
-  },
-  "update": {
-    "icon": "",
-    "label": "Update"
-  },
-  "update.check": {
-    "icon": "",
-    "label": "Check",
-    "action": [
-      "mercury-update-check"
-    ],
-    "terminal": true
-  },
-  "update.run": {
-    "icon": "",
-    "label": "Update System",
-    "action": [
-      "mercury-update-run"
-    ],
-    "terminal": true
-  },
-  "snapshots": {
-    "icon": "󰁯",
-    "label": "Snapshots"
-  },
-  "snapshots.create": {
-    "icon": "󰁯",
-    "label": "Create",
-    "action": [
-      "mercury-snapshot-create"
-    ],
-    "terminal": true
-  },
-  "snapshots.list": {
-    "icon": "󰁯",
-    "label": "List",
-    "action": [
-      "mercury-snapshot-list"
-    ],
-    "terminal": true
-  },
-  "snapshots.restore": {
-    "icon": "󰦛",
-    "label": "Restore",
-    "action": [
-      "mercury-snapshot-restore"
-    ],
-    "terminal": true
-  },
-  "power": {
-    "icon": "",
-    "label": "Power"
-  },
-  "power.profile": {
-    "icon": "󰒲",
-    "label": "Profile"
-  },
-  "power.profile.power-saver": {
-    "icon": "󰒲",
-    "label": "Power Saver",
-    "action": [
-      "sh",
-      "-c",
-      "mercury-power-profile set ac \"$1\" && mercury-power-profile set battery \"$1\" && mercury-power-profile apply",
-      "sh",
-      "power-saver"
-    ]
-  },
-  "power.profile.balanced": {
-    "icon": "󰒲",
-    "label": "Balanced",
-    "action": [
-      "sh",
-      "-c",
-      "mercury-power-profile set ac \"$1\" && mercury-power-profile set battery \"$1\" && mercury-power-profile apply",
-      "sh",
-      "balanced"
-    ]
-  },
-  "power.profile.performance": {
-    "icon": "󰒲",
-    "label": "Performance",
-    "action": [
-      "sh",
-      "-c",
-      "mercury-power-profile set ac \"$1\" && mercury-power-profile set battery \"$1\" && mercury-power-profile apply",
-      "sh",
-      "performance"
-    ]
-  },
-  "power.sleep": {
-    "icon": "󰒲",
-    "label": "Sleep Status",
-    "action": [
-      "mercury-power-sleep",
-      "status"
-    ],
-    "terminal": true
-  }
+
+  // Root
+  "apps": {"icon":"󰀻","label":"Apps","aliases":["app","applications"],"provider":"apps"},
+  "appearance": {"icon":"󰏘","label":"Appearance","aliases":["style"]},
+  "trigger": {"icon":"󱓞","label":"Trigger"},
+  "setup": {"icon":"","label":"Setup","aliases":["settings"]},
+  "install": {"icon":"󰉉","label":"Install"},
+  "remove": {"icon":"󰭌","label":"Remove","aliases":["uninstall"]},
+  "update": {"icon":"","label":"Update","aliases":["restart","refresh"]},
+  "learn": {"icon":"󰧑","label":"Learn"},
+  "system": {"icon":"","label":"System","aliases":["power","power-menu"]},
+
+  // System. `power` is an alias, so older binds (menu open power) still land here.
+  "system.about": {"icon":"","label":"About","aliases":["about"],"action":["mercury-system","about"]},
+  "system.screensaver": {"icon":"󱄄","label":"Screensaver","action":["mercury-system","screensaver"]},
+  "system.lock": {"icon":"","label":"Lock","action":["mercury-system","lock"]},
+  "system.suspend": {"icon":"󰒲","label":"Suspend","when":{"all":[{"not":{"flag":"suspend-off"}},["mercury-system","can-suspend"]]},"action":["mercury-system","suspend"]},
+  "system.hibernate": {"icon":"󰤁","label":"Hibernate","when":["mercury-system","can-hibernate"],"action":["mercury-system","hibernate"]},
+  "system.logout": {"icon":"󰍃","label":"Logout","action":["mercury-system","logout"]},
+  "system.snapshots": {"icon":"󰁯","label":"Snapshots","when":{"all":[{"cmd":"snapper"},{"dir":"/.snapshots"}]}},
+  "system.snapshots.create": {"icon":"󰁯","label":"Create Snapshot","action":["mercury-snapshot-create"],"terminal":true},
+  "system.snapshots.browse": {"icon":"󰦛","label":"Restore a Snapshot","title":"Roll back to","description":"Makes the chosen snapshot the system at the next restart","list":["mercury-snapshot-list","--menu"],"apply":["mercury-snapshot-restore"],"terminal":true},
+  "system.snapshots.list": {"icon":"󰁯","label":"List Snapshots","action":["mercury-snapshot-list"],"terminal":true},
+  "system.snapshots.restore": {"icon":"󰦛","label":"Restore This Snapshot","when":["mercury-snapshot-restore","--booted"],"action":["mercury-snapshot-restore"],"terminal":true},
+  "system.profile": {"icon":"󰒲","label":"Power Profile","aliases":["power-profile"],"when":{"cmd":"powerprofilesctl"}},
+  "system.profile.power-saver": {"icon":"󰾆","label":"Power Saver","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","power-saver","powerprofilesctl","get"],"action":["sh","-c","mercury-power-profile set ac \"$1\" && mercury-power-profile set battery \"$1\" && mercury-power-profile apply","sh","power-saver"]},
+  "system.profile.balanced": {"icon":"󰾅","label":"Balanced","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","balanced","powerprofilesctl","get"],"action":["sh","-c","mercury-power-profile set ac \"$1\" && mercury-power-profile set battery \"$1\" && mercury-power-profile apply","sh","balanced"]},
+  "system.profile.performance": {"icon":"󰓅","label":"Performance","when":["sh","-c","powerprofilesctl list 2>/dev/null | grep -q \"$1:\"","sh","performance"],"checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","performance","powerprofilesctl","get"],"action":["sh","-c","mercury-power-profile set ac \"$1\" && mercury-power-profile set battery \"$1\" && mercury-power-profile apply","sh","performance"]},
+  "system.sleep-status": {"icon":"󰒲","label":"Sleep Status","action":["mercury-power-sleep","status"],"terminal":true},
+  "system.reboot": {"icon":"󰜉","label":"Reboot","alt":"system.firmware","action":["mercury-system","reboot"]},
+
+  // Stands in for Reboot while Alt is held.
+  "system.firmware": {"icon":"󰘚","label":"Reboot to BIOS","description":"Restart into the UEFI firmware setup","when":{"dir":"/sys/firmware/efi"},"action":["mercury-system","firmware"]},
+  "system.shutdown": {"icon":"󰐥","label":"Shutdown","action":["mercury-system","shutdown"]},
+
+  // Learn
+  "learn.keybindings": {"icon":"","label":"Keybindings","aliases":["keybindings","keys"],"mode":"keybindings"},
+  "learn.mercury": {"icon":"","label":"Mercury","description":"Mercury's documentation in the browser","action":["mercury-launch-docs"]},
+  "learn.niri": {"icon":"","label":"Niri","description":"The niri wiki","action":["xdg-open","https://github.com/YaLTeR/niri/wiki"]},
+  "learn.arch": {"icon":"󰣇","label":"Arch Wiki","action":["xdg-open","https://wiki.archlinux.org/"]},
+  "learn.tmux-keybindings": {"icon":"","label":"Tmux","title":"Tmux Keybindings","when":{"cmd":"tmux"},"mode":"keybindings","list":["mercury-launch-keybindings","tmux"]},
+  "learn.herdr-keybindings": {"icon":"","label":"Herdr","title":"Herdr Keybindings","when":{"cmd":"herdr"},"mode":"keybindings","list":["mercury-launch-keybindings","herdr"]},
+
+  // Appearance
+  "appearance.theme": {"icon":"󰸌","label":"Theme","aliases":["theme","themes"],"list":["mercury-theme-list"],"current":["mercury-theme-current"],"apply":["mercury-theme-set"]},
+  "appearance.background": {"icon":"","label":"Background","aliases":["background","wallpaper"]},
+  "appearance.background.next": {"icon":"󰒭","label":"Next","action":["mercury-background-next"]},
+  "appearance.background.choose": {"icon":"","label":"Choose","list":["mercury-background-list"],"apply":["mercury-background-set"]},
+  "appearance.font": {"icon":"","label":"Font","list":["mercury-font-list"],"apply":["mercury-font-set"]},
+  "appearance.icons": {"icon":"󰠱","label":"Icons","list":["mercury-icons-list"],"apply":["mercury-icons-set"]},
+  "appearance.top-bar": {"icon":"󰍜","label":"Bar","aliases":["bar","top-bar"]},
+  "appearance.top-bar.hide": {"icon":"󰈉","label":"Hide Bar","when":{"not":{"flag":"bar-off"}},"action":["qs","-c","mercury","ipc","call","bar","hide"]},
+  "appearance.top-bar.show": {"icon":"󰈈","label":"Show Bar","when":{"flag":"bar-off"},"action":["qs","-c","mercury","ipc","call","bar","show"]},
+  "appearance.top-bar.position": {"icon":"","label":"Position Bar"},
+  "appearance.top-bar.position.top": {"icon":"󰁝","label":"Top Bar","checked":{"config":"bar.position","eq":"top","default":"top"},"action":["qs","-c","mercury","ipc","call","bar","position","top"]},
+  "appearance.top-bar.position.bottom": {"icon":"󰁅","label":"Bottom Bar","checked":{"config":"bar.position","eq":"bottom","default":"top"},"action":["qs","-c","mercury","ipc","call","bar","position","bottom"]},
+  "appearance.top-bar.position.left": {"icon":"󰁍","label":"Left Bar","checked":{"config":"bar.position","eq":"left","default":"top"},"action":["qs","-c","mercury","ipc","call","bar","position","left"]},
+  "appearance.top-bar.position.right": {"icon":"󰁔","label":"Right Bar","checked":{"config":"bar.position","eq":"right","default":"top"},"action":["qs","-c","mercury","ipc","call","bar","position","right"]},
+  "appearance.top-bar.background": {"icon":"󰂵","label":"Bar Background"},
+  "appearance.top-bar.background.opaque": {"icon":"󰝤","label":"Opaque Bar","checked":{"config":"bar.background","eq":"opaque","default":"none"},"action":["qs","-c","mercury","ipc","call","bar","background","opaque"]},
+  "appearance.top-bar.background.glassy": {"icon":"󰂵","label":"Glassy Bar","checked":{"config":"bar.background","eq":"glassy","default":"none"},"action":["qs","-c","mercury","ipc","call","bar","background","glassy"]},
+  "appearance.top-bar.background.clear": {"icon":"󰝣","label":"Clear Bar","checked":{"config":"bar.background","eq":"none","default":"none"},"action":["qs","-c","mercury","ipc","call","bar","background","none"]},
+  "appearance.top-bar.indicators": {"icon":"󰋽","label":"Bar Indicators"},
+  "appearance.top-bar.indicators.battery-percentage-on": {"icon":"󰁹","label":"Show Battery %","when":{"all":[{"hw":"battery"},{"not":{"bar":"power.showPercentage","eq":true,"default":false}}]},"action":["qs","-c","mercury","ipc","call","bar","set","power","showPercentage","true"]},
+  "appearance.top-bar.indicators.battery-percentage-off": {"icon":"󰁹","label":"Hide Battery %","when":{"all":[{"hw":"battery"},{"bar":"power.showPercentage","eq":true,"default":false}]},"action":["qs","-c","mercury","ipc","call","bar","set","power","showPercentage","false"]},
+  "appearance.top-bar.indicators.clock": {"icon":"󰥔","label":"Clock","aliases":["clock"]},
+  "appearance.top-bar.indicators.clock.sunday-24h": {"icon":"󰥔","label":"Sunday 14:30","when":{"not":{"state":"bar-vertical"}},"checked":{"bar":"clock.format","eq":"dddd HH:mm","default":"dddd HH:mm"},"action":["qs","-c","mercury","ipc","call","bar","set","clock","format","\"dddd HH:mm\""]},
+  "appearance.top-bar.indicators.clock.sunday-12h": {"icon":"󰥔","label":"Sunday 2:30 PM","when":{"not":{"state":"bar-vertical"}},"checked":{"bar":"clock.format","eq":"dddd h:mm AP","default":"dddd HH:mm"},"action":["qs","-c","mercury","ipc","call","bar","set","clock","format","\"dddd h:mm AP\""]},
+  "appearance.top-bar.indicators.clock.sunday-seconds-24h": {"icon":"󰥔","label":"Sunday 14:30:05","when":{"not":{"state":"bar-vertical"}},"checked":{"bar":"clock.format","eq":"dddd HH:mm:ss","default":"dddd HH:mm"},"action":["qs","-c","mercury","ipc","call","bar","set","clock","format","\"dddd HH:mm:ss\""]},
+  "appearance.top-bar.indicators.clock.sunday-seconds-12h": {"icon":"󰥔","label":"Sunday 2:30:05 PM","when":{"not":{"state":"bar-vertical"}},"checked":{"bar":"clock.format","eq":"dddd h:mm:ss AP","default":"dddd HH:mm"},"action":["qs","-c","mercury","ipc","call","bar","set","clock","format","\"dddd h:mm:ss AP\""]},
+  "appearance.top-bar.indicators.clock.time-24h": {"icon":"󰥔","label":"14:30","when":{"not":{"state":"bar-vertical"}},"checked":{"bar":"clock.format","eq":"HH:mm","default":"dddd HH:mm"},"action":["qs","-c","mercury","ipc","call","bar","set","clock","format","\"HH:mm\""]},
+  "appearance.top-bar.indicators.clock.time-12h": {"icon":"󰥔","label":"2:30 PM","when":{"not":{"state":"bar-vertical"}},"checked":{"bar":"clock.format","eq":"h:mm AP","default":"dddd HH:mm"},"action":["qs","-c","mercury","ipc","call","bar","set","clock","format","\"h:mm AP\""]},
+  "appearance.top-bar.indicators.clock.date-24h": {"icon":"󰥔","label":"Sun 3 May 14:30","when":{"not":{"state":"bar-vertical"}},"checked":{"bar":"clock.format","eq":"ddd d MMM HH:mm","default":"dddd HH:mm"},"action":["qs","-c","mercury","ipc","call","bar","set","clock","format","\"ddd d MMM HH:mm\""]},
+  "appearance.top-bar.indicators.clock.date-12h": {"icon":"󰥔","label":"Sun 3 May 2:30 PM","when":{"not":{"state":"bar-vertical"}},"checked":{"bar":"clock.format","eq":"ddd d MMM h:mm AP","default":"dddd HH:mm"},"action":["qs","-c","mercury","ipc","call","bar","set","clock","format","\"ddd d MMM h:mm AP\""]},
+  "appearance.top-bar.indicators.clock.week": {"icon":"󰥔","label":"3 May W18 2026","when":{"not":{"state":"bar-vertical"}},"checked":{"bar":"clock.format","eq":"d MMMM 'W'ww yyyy","default":"dddd HH:mm"},"action":["qs","-c","mercury","ipc","call","bar","set","clock","format","\"d MMMM 'W'ww yyyy\""]},
+  "appearance.top-bar.indicators.clock.iso": {"icon":"󰥔","label":"2026-05-03 14:30","when":{"not":{"state":"bar-vertical"}},"checked":{"bar":"clock.format","eq":"yyyy-MM-dd HH:mm","default":"dddd HH:mm"},"action":["qs","-c","mercury","ipc","call","bar","set","clock","format","\"yyyy-MM-dd HH:mm\""]},
+  "appearance.top-bar.indicators.clock.stacked-24h": {"icon":"󰥔","label":"14 — 30","when":{"state":"bar-vertical"},"checked":{"bar":"clock.verticalFormat","eq":"HH\n—\nmm","default":"HH\nmm"},"action":["qs","-c","mercury","ipc","call","bar","set","clock","verticalFormat","\"HH\\n—\\nmm\""]},
+  "appearance.top-bar.indicators.clock.stacked-12h": {"icon":"󰥔","label":"2 — 30 PM","when":{"state":"bar-vertical"},"checked":{"bar":"clock.verticalFormat","eq":"h\n—\nmm\nAP","default":"HH\nmm"},"action":["qs","-c","mercury","ipc","call","bar","set","clock","verticalFormat","\"h\\n—\\nmm\\nAP\""]},
+  "appearance.top-bar.indicators.clock.stacked-date": {"icon":"󰥔","label":"03 May W18 '26","when":{"state":"bar-vertical"},"checked":{"bar":"clock.verticalFormat","eq":"dd\nMMM\n'W'ww\n''yy","default":"HH\nmm"},"action":["qs","-c","mercury","ipc","call","bar","set","clock","verticalFormat","\"dd\\nMMM\\n'W'ww\\n''yy\""]},
+  "appearance.top-bar.indicators.clock.stacked-time": {"icon":"󰥔","label":"14 30","when":{"state":"bar-vertical"},"checked":{"bar":"clock.verticalFormat","eq":"HH\nmm","default":"HH\nmm"},"action":["qs","-c","mercury","ipc","call","bar","set","clock","verticalFormat","\"HH\\nmm\""]},
+  "appearance.dock": {"icon":"󱂩","label":"Dock","aliases":["dock"]},
+  "appearance.dock.visibility": {"icon":"󰈈","label":"Dock Visibility"},
+  "appearance.dock.visibility.always": {"icon":"󰈈","label":"Show Dock","checked":{"config":"dock.visibility","eq":"always","default":"always"},"op":"config.set","args":["dock.visibility","always"]},
+  "appearance.dock.visibility.first-app": {"icon":"󰖯","label":"Hide Dock on App","checked":{"config":"dock.visibility","eq":"first-app","default":"always"},"op":"config.set","args":["dock.visibility","first-app"]},
+  "appearance.dock.visibility.hidden": {"icon":"󰈉","label":"Hide Dock","checked":{"config":"dock.visibility","eq":"hidden","default":"always"},"op":"config.set","args":["dock.visibility","hidden"]},
+  "appearance.dock.visibility.off": {"icon":"󰅖","label":"Disable Dock","checked":{"config":"dock.visibility","eq":"off","default":"always"},"op":"config.set","args":["dock.visibility","off"]},
+  "appearance.dock.backdrop": {"icon":"󰂵","label":"Dock Backdrop"},
+  "appearance.dock.backdrop.on": {"icon":"󰂵","label":"Backdrop On","checked":{"config":"dock.backdrop","eq":true,"default":true},"op":"config.set","args":["dock.backdrop",true]},
+  "appearance.dock.backdrop.off": {"icon":"󰝣","label":"Backdrop Off","checked":{"config":"dock.backdrop","eq":false,"default":true},"op":"config.set","args":["dock.backdrop",false]},
+  "appearance.dock.position": {"icon":"","label":"Dock Position"},
+  "appearance.dock.position.top": {"icon":"󰁝","label":"Top Dock","when":{"any":[{"not":{"config":"bar.position","eq":"top","default":"top"}},{"flag":"bar-off"}]},"checked":{"config":"dock.position","eq":"top","default":"bottom"},"op":"config.set","args":["dock.position","top"]},
+  "appearance.dock.position.bottom": {"icon":"󰁅","label":"Bottom Dock","when":{"any":[{"not":{"config":"bar.position","eq":"bottom","default":"top"}},{"flag":"bar-off"}]},"checked":{"config":"dock.position","eq":"bottom","default":"bottom"},"op":"config.set","args":["dock.position","bottom"]},
+  "appearance.dock.position.left": {"icon":"󰁍","label":"Left Dock","when":{"any":[{"not":{"config":"bar.position","eq":"left","default":"top"}},{"flag":"bar-off"}]},"checked":{"config":"dock.position","eq":"left","default":"bottom"},"op":"config.set","args":["dock.position","left"]},
+  "appearance.dock.position.right": {"icon":"󰁔","label":"Right Dock","when":{"any":[{"not":{"config":"bar.position","eq":"right","default":"top"}},{"flag":"bar-off"}]},"checked":{"config":"dock.position","eq":"right","default":"bottom"},"op":"config.set","args":["dock.position","right"]},
+  "appearance.windows": {"icon":"󰖲","label":"Windows","aliases":["windows"]},
+  "appearance.windows.gaps-on": {"icon":"","label":"Window Gaps On","when":{"all":[{"cmd":"mercury-niri-gaps"},["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","off","mercury-niri-gaps","status"]]},"action":["mercury-niri-gaps","on"]},
+  "appearance.windows.gaps-off": {"icon":"","label":"Window Gaps Off","when":{"all":[{"cmd":"mercury-niri-gaps"},{"not":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","off","mercury-niri-gaps","status"]}]},"action":["mercury-niri-gaps","off"]},
+  "appearance.windows.corners": {"icon":"󰘇","label":"Window Corners","when":{"cmd":"mercury-niri-window-style"}},
+  "appearance.windows.corners.theme": {"icon":"󰏘","label":"Theme Corners","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","theme","mercury-niri-window-style","corners"],"action":["mercury-niri-window-style","corners","theme"]},
+  "appearance.windows.corners.sharp": {"icon":"󰝣","label":"Sharp Corners","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","sharp","mercury-niri-window-style","corners"],"action":["mercury-niri-window-style","corners","sharp"]},
+  "appearance.windows.corners.rounded": {"icon":"󰘇","label":"Rounded Corners","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","rounded","mercury-niri-window-style","corners"],"action":["mercury-niri-window-style","corners","rounded"]},
+  "appearance.windows.transparency": {"icon":"󰂵","label":"Window Opacity","when":{"cmd":"mercury-niri-window-style"}},
+  "appearance.windows.transparency.opaque": {"icon":"󰝤","label":"Opaque Windows","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","opaque","mercury-niri-window-style","opacity"],"action":["mercury-niri-window-style","opacity","opaque"]},
+  "appearance.windows.transparency.transparent": {"icon":"󰝣","label":"Transparent Windows","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","transparent","mercury-niri-window-style","opacity"],"action":["mercury-niri-window-style","opacity","transparent"]},
+  "appearance.windows.transparency.glassy": {"icon":"󰂵","label":"Glassy Windows","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","glassy","mercury-niri-window-style","opacity"],"action":["mercury-niri-window-style","opacity","glassy"]},
+  "appearance.animations-on": {"icon":"󰗘","label":"Animations On","when":["sh","-c","grep -qE \"^[[:space:]]*off[[:space:]]*$\" \"${XDG_CONFIG_HOME:-$HOME/.config}/mercury/niri/animations.kdl\"","sh"],"action":["mercury-niri-animations","on"]},
+  "appearance.animations-off": {"icon":"󰗘","label":"Animations Off","when":{"not":["sh","-c","grep -qE \"^[[:space:]]*off[[:space:]]*$\" \"${XDG_CONFIG_HOME:-$HOME/.config}/mercury/niri/animations.kdl\"","sh"]},"action":["mercury-niri-animations","off"]},
+  "appearance.screensaver": {"icon":"󱄄","label":"Screensaver","title":"Screensaver Style"},
+  "appearance.screensaver.clock": {"icon":"󰥔","label":"Clock","checked":{"config":"idle.screensaverStyle","ne":"tte","default":"clock"},"op":"config.set","args":["idle.screensaverStyle","clock"]},
+  "appearance.screensaver.tte": {"icon":"","label":"Text Effects","description":"Animated text in a terminal (needs tte)","when":{"cmd":"tte"},"checked":{"config":"idle.screensaverStyle","eq":"tte","default":"clock"},"op":"config.set","args":["idle.screensaverStyle","tte"]},
+  "appearance.screensaver.install-tte": {"icon":"󰉉","label":"Install Text Effects","when":{"not":{"cmd":"tte"}},"action":["mercury-pkg-aur-add","python-terminaltexteffects"],"terminal":true},
+  "appearance.branding": {"icon":"","label":"Branding"},
+  "appearance.branding.screensaver": {"icon":"󱄄","label":"Screensaver"},
+  "appearance.branding.about": {"icon":"","label":"About"},
+  "appearance.branding.about.text": {"icon":"","label":"Edit Text","action":["mercury-setup-branding","about","text"]},
+  "appearance.branding.about.image": {"icon":"","label":"Set From Image","action":["mercury-setup-branding","about","image"],"terminal":true},
+  "appearance.branding.about.default": {"icon":"","label":"Restore Default","when":{"file":"~/.config/mercury/branding/about.txt"},"action":["mercury-setup-branding","about","reset"]},
+  "appearance.branding.screensaver.text": {"icon":"","label":"Edit Text","action":["mercury-setup-branding","screensaver","text"]},
+  "appearance.branding.screensaver.image": {"icon":"","label":"Set From Image","action":["mercury-setup-branding","screensaver","image"],"terminal":true},
+  "appearance.branding.screensaver.default": {"icon":"","label":"Restore Default","when":{"file":"~/.config/mercury/branding/screensaver.txt"},"action":["mercury-setup-branding","screensaver","reset"]},
+
+  // Trigger
+  "trigger.toggle": {"icon":"󰔎","label":"Toggle","aliases":["toggle","toggles"]},
+  "trigger.toggle.idle-lock-on": {"icon":"","label":"Stay Awake","when":{"not":{"state":"stayawake"}},"op":"stayawake.toggle"},
+  "trigger.toggle.idle-lock-off": {"icon":"","label":"Allow Sleep","when":{"state":"stayawake"},"op":"stayawake.toggle"},
+  "trigger.toggle.notifications-on": {"icon":"󰂛","label":"Notifications On","when":{"state":"dnd"},"op":"dnd.toggle"},
+  "trigger.toggle.notifications-off": {"icon":"󰂛","label":"Silence Notifications","when":{"not":{"state":"dnd"}},"op":"dnd.toggle"},
+  "trigger.toggle.nightlight-on": {"icon":"󰔎","label":"Nightlight On","when":{"not":{"state":"nightlight"}},"op":"nightlight.toggle"},
+  "trigger.toggle.nightlight-off": {"icon":"󰔎","label":"Nightlight Off","when":{"state":"nightlight"},"op":"nightlight.toggle"},
+  "trigger.toggle.screensaver-on": {"icon":"󱄄","label":"Screensaver On","when":{"flag":"screensaver-off"},"op":"flag.set","args":["screensaver-off",false]},
+  "trigger.toggle.screensaver-off": {"icon":"󱄄","label":"Screensaver Off","when":{"not":{"flag":"screensaver-off"}},"op":"flag.set","args":["screensaver-off",true]},
+  "trigger.toggle.suspend-on": {"icon":"󰒲","label":"Suspend On","description":"Show Suspend in the System menu","when":{"flag":"suspend-off"},"op":"flag.set","args":["suspend-off",false]},
+  "trigger.toggle.suspend-off": {"icon":"󰒲","label":"Suspend Off","description":"Hide Suspend in the System menu","when":{"not":{"flag":"suspend-off"}},"op":"flag.set","args":["suspend-off",true]},
+  "trigger.toggle.panel": {"icon":"󰔡","label":"Toggles Panel","action":["qs","-c","mercury","ipc","call","toggles","toggle"]},
+  "trigger.emoji": {"icon":"","label":"Emoji","aliases":["emoji","emojis"],"action":["qs","-c","mercury","ipc","call","emoji","toggle"]},
+  "trigger.clipboard-history": {"icon":"󰅇","label":"Clipboard History","aliases":["clipboard"],"action":["qs","-c","mercury","ipc","call","clipboard","toggle"]},
+  "trigger.reminder": {"icon":"󰢌","label":"Reminder","aliases":["reminder","reminders"]},
+  "trigger.reminder.set": {"icon":"󰢌","label":"Set one","aliases":["reminder-set","remind"],"action":["qs","-c","mercury","ipc","call","reminders","toggle"]},
+  "trigger.reminder.show": {"icon":"󰢌","label":"Show all","op":"reminders.show"},
+  "trigger.reminder.clear": {"icon":"󰢌","label":"Clear all","when":{"state":"reminders"},"op":"reminders.clear"},
+  "trigger.capture": {"icon":"","label":"Capture","aliases":["capture","screenshot","screenrecord","screen-record","screenrecording"]},
+  "trigger.capture.screenshot": {"icon":"","label":"Screenshot"},
+  "trigger.capture.screenshot.region": {"icon":"󰩭","label":"Region","action":["qs","-c","mercury","ipc","call","capture","screenshot","region"]},
+  "trigger.capture.screenshot.window": {"icon":"","label":"Window","action":["qs","-c","mercury","ipc","call","capture","screenshot","window"]},
+  "trigger.capture.screenshot.screen": {"icon":"󰍹","label":"Screen","action":["qs","-c","mercury","ipc","call","capture","screenshot","screen"]},
+  "trigger.capture.screenrecord.stop": {"icon":"","label":"Stop Screenrecording","when":["mercury-capture-screenrecord","--status"],"action":["mercury-capture-screenrecord","--stop"]},
+  "trigger.capture.screenrecord": {"icon":"","label":"Screenrecord","when":{"cmd":"gpu-screen-recorder"}},
+  "trigger.capture.screenrecord.no-audio": {"icon":"","label":"With no audio","action":["mercury-capture-screenrecord"]},
+  "trigger.capture.screenrecord.desktop-audio": {"icon":"","label":"With desktop audio","action":["mercury-capture-screenrecord","--with-desktop-audio"]},
+  "trigger.capture.screenrecord.microphone": {"icon":"","label":"With desktop + microphone audio","action":["mercury-capture-screenrecord","--with-desktop-audio","--with-microphone-audio"]},
+  "trigger.capture.screenrecord.webcam": {"icon":"","label":"With desktop + microphone audio + webcam","when":{"all":[{"hw":"webcam"},{"cmd":"ffplay"}]},"action":["mercury-capture-screenrecord","--with-desktop-audio","--with-microphone-audio","--with-webcam"]},
+  "trigger.capture.screenrecord.region": {"icon":"󰩭","label":"Region, desktop audio","action":["mercury-capture-screenrecord","--region","--with-desktop-audio"]},
+  "trigger.capture.install-recorder": {"icon":"󰉉","label":"Install Screen Recorder","when":{"not":{"cmd":"gpu-screen-recorder"}},"action":["mercury-pkg-add","gpu-screen-recorder"],"terminal":true},
+  "trigger.capture.text": {"icon":"󰴑","label":"Text","when":{"cmd":"tesseract"},"action":["mercury-capture-text"]},
+  "trigger.capture.qr": {"icon":"󰐲","label":"QR Code","when":{"cmd":"zbarimg"},"action":["mercury-capture-qr"]},
+  "trigger.capture.color": {"icon":"󰃉","label":"Color","action":["mercury-capture-color"]},
+  "trigger.capture.install-tools": {"icon":"󰉉","label":"Install Text and QR Tools","description":"tesseract (text) and zbar (QR codes)","when":{"any":[{"not":{"cmd":"tesseract"}},{"not":{"cmd":"zbarimg"}}]},"action":["mercury-pkg-add","tesseract","tesseract-data-eng","zbar"],"terminal":true},
+  "trigger.share": {"icon":"","label":"Share","aliases":["share"]},
+  "trigger.share.clipboard": {"icon":"","label":"Clipboard","when":{"cmd":"localsend"},"action":["mercury-share","clipboard"]},
+  "trigger.share.file": {"icon":"","label":"File","when":{"cmd":"localsend"},"action":["mercury-share","file"]},
+  "trigger.share.folder": {"icon":"","label":"Folder","when":{"cmd":"localsend"},"action":["mercury-share","folder"]},
+  "trigger.share.receive": {"icon":"󰥦","label":"Receive","when":{"cmd":"localsend"},"action":["localsend"]},
+  "trigger.share.install": {"icon":"󰉉","label":"Install LocalSend","when":{"not":{"cmd":"localsend"}},"action":["mercury-pkg-aur-add","localsend-bin"],"terminal":true},
+  "trigger.hardware": {"icon":"","label":"Hardware","aliases":["hardware","hw"]},
+  "trigger.hardware.laptop-display-on": {"icon":"󰛧","label":"Laptop Display On","when":{"all":[{"hw":"laptop"},{"cmd":"mercury-monitor-internal"},["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","off","mercury-monitor-internal","status"]]},"action":["mercury-monitor-internal","on"]},
+  "trigger.hardware.laptop-display-off": {"icon":"󰛧","label":"Laptop Display Off","when":{"all":[{"hw":"laptop"},{"cmd":"mercury-monitor-internal"},{"not":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","off","mercury-monitor-internal","status"]}]},"action":["mercury-monitor-internal","off"]},
+  "trigger.hardware.mirror-display-on": {"icon":"󰍹","label":"Mirror Display On","description":"Show the laptop screen on the external one","when":{"all":[{"hw":"laptop"},{"cmd":"wl-mirror"},{"not":["mercury-launch-mirror","status"]}]},"action":["mercury-launch-mirror","on"]},
+  "trigger.hardware.mirror-display-off": {"icon":"󰍹","label":"Mirror Display Off","when":{"all":[{"hw":"laptop"},["mercury-launch-mirror","status"]]},"action":["mercury-launch-mirror","off"]},
+  "trigger.hardware.install-mirror": {"icon":"󰉉","label":"Install Display Mirroring","when":{"all":[{"hw":"laptop"},{"not":{"cmd":"wl-mirror"}}]},"action":["mercury-pkg-add","wl-mirror"],"terminal":true},
+  "trigger.hardware.hybrid-gpu-on": {"icon":"","label":"Switch to dGPU","description":"Enable hybrid dedicated GPU","when":{"all":[{"hw":"hybrid-gpu"},["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","integrated","mercury-setup-gpu","status"]]},"action":["mercury-setup-gpu","hybrid"],"terminal":true},
+  "trigger.hardware.hybrid-gpu-off": {"icon":"","label":"Switch to iGPU","description":"Use integrated GPU only","when":{"all":[{"hw":"hybrid-gpu"},{"not":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","integrated","mercury-setup-gpu","status"]}]},"action":["mercury-setup-gpu","integrated"],"terminal":true},
+  "trigger.hardware.touchpad-on": {"icon":"󰟸","label":"Enable Touchpad","when":{"all":[{"hw":"touchpad"},{"cmd":"mercury-input-touchpad"},["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","off","mercury-input-touchpad","status"]]},"action":["mercury-input-touchpad","on"]},
+  "trigger.hardware.touchpad-off": {"icon":"󰟸","label":"Disable Touchpad","when":{"all":[{"hw":"touchpad"},{"cmd":"mercury-input-touchpad"},{"not":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","off","mercury-input-touchpad","status"]}]},"action":["mercury-input-touchpad","off"]},
+  "trigger.hardware.touchscreen-on": {"icon":"󰆽","label":"Enable Touchscreen","when":{"all":[{"hw":"touchscreen"},["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","off","mercury-toggle-touchscreen","status"]]},"action":["mercury-toggle-touchscreen","on"]},
+  "trigger.hardware.touchscreen-off": {"icon":"󰆽","label":"Disable Touchscreen","when":{"all":[{"hw":"touchscreen"},{"not":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","off","mercury-toggle-touchscreen","status"]}]},"action":["mercury-toggle-touchscreen","off"]},
+  "trigger.tests": {"icon":"󰓅","label":"Speed Test","aliases":["speedtest"]},
+  "trigger.tests.network-speedtest": {"icon":"󰓅","label":"Network Speed Test","action":["mercury-launch-speedtest","network"]},
+  "trigger.tests.disk-speedtest": {"icon":"󰋊","label":"Disk Speed Test","action":["mercury-launch-speedtest","disk"]},
+
+  // Setup
+  "setup.default": {"icon":"","label":"Defaults","aliases":["default","defaults"]},
+  "setup.default.browser": {"icon":"","label":"Browser","title":"Default Browser"},
+  "setup.default.browser.chromium": {"icon":"","label":"Chromium","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","chromium","mercury-default-app-browser","current"],"action":["mercury-default-app-browser","chromium"],"terminal":true},
+  "setup.default.browser.chrome": {"icon":"󰊯","label":"Chrome","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","chrome","mercury-default-app-browser","current"],"action":["mercury-default-app-browser","chrome"],"terminal":true},
+  "setup.default.browser.brave": {"icon":"󰖟","label":"Brave","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","brave","mercury-default-app-browser","current"],"action":["mercury-default-app-browser","brave"],"terminal":true},
+  "setup.default.browser.brave-origin": {"icon":"󰖟","label":"Brave Origin","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","brave-origin","mercury-default-app-browser","current"],"action":["mercury-default-app-browser","brave-origin"],"terminal":true},
+  "setup.default.browser.edge": {"icon":"󰇩","label":"Edge","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","edge","mercury-default-app-browser","current"],"action":["mercury-default-app-browser","edge"],"terminal":true},
+  "setup.default.browser.firefox": {"icon":"","label":"Firefox","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","firefox","mercury-default-app-browser","current"],"action":["mercury-default-app-browser","firefox"],"terminal":true},
+  "setup.default.browser.zen": {"icon":"󰖟","label":"Zen","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","zen","mercury-default-app-browser","current"],"action":["mercury-default-app-browser","zen"],"terminal":true},
+  "setup.default.browser.ladybird": {"icon":"","label":"Ladybird","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","ladybird","mercury-default-app-browser","current"],"action":["mercury-default-app-browser","ladybird"],"terminal":true},
+  "setup.default.terminal": {"icon":"","label":"Terminal","title":"Default Terminal"},
+  "setup.default.terminal.alacritty": {"icon":"","label":"Alacritty","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","alacritty","mercury-default-app-terminal","current"],"action":["mercury-default-app-terminal","alacritty"],"terminal":true},
+  "setup.default.terminal.foot": {"icon":"","label":"Foot","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","foot","mercury-default-app-terminal","current"],"action":["mercury-default-app-terminal","foot"],"terminal":true},
+  "setup.default.terminal.ghostty": {"icon":"","label":"Ghostty","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","ghostty","mercury-default-app-terminal","current"],"action":["mercury-default-app-terminal","ghostty"],"terminal":true},
+  "setup.default.terminal.kitty": {"icon":"","label":"Kitty","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","kitty","mercury-default-app-terminal","current"],"action":["mercury-default-app-terminal","kitty"],"terminal":true},
+  "setup.default.editor": {"icon":"","label":"Editor","title":"Default Editor"},
+  "setup.default.editor.plain": {"icon":"","label":"Plain","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","plain","mercury-default-app-editor","current"],"action":["mercury-default-app-editor","plain"],"terminal":true},
+  "setup.default.editor.neovim": {"icon":"","label":"Neovim","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","nvim","mercury-default-app-editor","current"],"action":["mercury-default-app-editor","nvim"],"terminal":true},
+  "setup.default.editor.vscode": {"icon":"","label":"VSCode","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","code","mercury-default-app-editor","current"],"action":["mercury-default-app-editor","code"],"terminal":true},
+  "setup.default.editor.cursor": {"icon":"","label":"Cursor","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","cursor","mercury-default-app-editor","current"],"action":["mercury-default-app-editor","cursor"],"terminal":true},
+  "setup.default.editor.zed": {"icon":"","label":"Zed","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","zed","mercury-default-app-editor","current"],"action":["mercury-default-app-editor","zed"],"terminal":true},
+  "setup.default.editor.sublime": {"icon":"","label":"Sublime Text","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","subl","mercury-default-app-editor","current"],"action":["mercury-default-app-editor","subl"],"terminal":true},
+  "setup.default.editor.helix": {"icon":"","label":"Helix","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","helix","mercury-default-app-editor","current"],"action":["mercury-default-app-editor","helix"],"terminal":true},
+  "setup.default.editor.vim": {"icon":"","label":"Vim","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","vim","mercury-default-app-editor","current"],"action":["mercury-default-app-editor","vim"],"terminal":true},
+  "setup.default.editor.emacs": {"icon":"","label":"Emacs","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","emacs","mercury-default-app-editor","current"],"action":["mercury-default-app-editor","emacs"],"terminal":true},
+  "setup.security": {"icon":"","label":"Security","aliases":["security"]},
+  "setup.security.fingerprint": {"icon":"󰈷","label":"Fingerprint","when":{"hw":"fingerprint"},"action":["mercury-security-fingerprint","setup"],"terminal":true},
+  "setup.security.fido2": {"icon":"","label":"Fido2","action":["mercury-security-fido2","setup"],"terminal":true},
+  "setup.security.sshd": {"icon":"󰣀","label":"SSHD","description":"Let other machines log in over SSH","when":{"not":["systemctl","is-enabled","--quiet","sshd"]},"action":["mercury-setup-sshd"],"terminal":true},
+  "setup.security.ssh-agent": {"icon":"󰣀","label":"SSH Agent","when":{"not":["systemctl","--user","-q","is-enabled","gcr-ssh-agent.socket"]},"action":["mercury-security-ssh-agent","enable"],"terminal":true},
+  "setup.security.sudoless-docker": {"icon":"󰡨","label":"Sudoless Docker","when":{"all":[{"cmd":"docker"},{"not":["mercury-setup-docker","--configured"]}]},"action":["mercury-setup-docker","sudoless"],"terminal":true},
+  "setup.security.passwordless-sudo": {"icon":"󰟵","label":"Passwordless Sudo"},
+  "setup.security.passwordless-sudo.on": {"icon":"󰟵","label":"On for 60 Minutes","action":["mercury-security-sudo","on","60"],"terminal":true},
+  "setup.security.passwordless-sudo.always": {"icon":"󰟵","label":"On Until Turned Off","action":["mercury-security-sudo","on"],"terminal":true},
+  "setup.security.passwordless-sudo.off": {"icon":"󰟵","label":"Off","action":["mercury-security-sudo","off"],"terminal":true},
+  "setup.security.passwordless-login": {"icon":"","label":"Passwordless Login","description":"Start without the disk password","when":["mercury-setup-passwordless-login","--available"]},
+  "setup.security.passwordless-login.once": {"icon":"","label":"Next Boot Only","action":["mercury-setup-passwordless-login","enable","1"],"terminal":true},
+  "setup.security.passwordless-login.three": {"icon":"","label":"Next 3 Boots","action":["mercury-setup-passwordless-login","enable","3"],"terminal":true},
+  "setup.security.passwordless-login.always": {"icon":"","label":"Always","action":["mercury-setup-passwordless-login","enable","always"],"terminal":true},
+  "setup.security.passwordless-login.status": {"icon":"","label":"Status","action":["mercury-setup-passwordless-login","status"],"terminal":true},
+  "setup.security.passwordless-login.off": {"icon":"󰅖","label":"Turn Off","when":["mercury-setup-passwordless-login","--active"],"action":["mercury-setup-passwordless-login","disable"],"terminal":true},
+  "setup.git": {"icon":"","label":"Git","action":["mercury-setup-git"],"terminal":true},
+  "setup.config": {"icon":"","label":"Config","aliases":["config"]},
+  "setup.config.niri": {"icon":"","label":"Niri","action":["mercury-launch-editor","~/.config/niri/config.kdl"]},
+  "setup.config.shell": {"icon":"󰍜","label":"Shell Settings","action":["mercury-launch-editor","~/.config/mercury/shell.json"]},
+  "setup.config.menu": {"icon":"󰍜","label":"Menu Extensions","description":"Rows you add to this menu (~/.config/mercury/menu.json)","action":["mercury-setup-menu"]},
+  "setup.config.xcompose": {"icon":"󰞅","label":"XCompose","action":["mercury-launch-editor","~/.XCompose"]},
+  "setup.keyboard": {"icon":"","label":"Keyboard","aliases":["keyboard"]},
+  "setup.keyboard.keybindings": {"icon":"","label":"Keybindings","action":["mercury-launch-editor","~/.config/niri/config.kdl"]},
+  "setup.keyboard.inputs": {"icon":"","label":"Keyboard Layouts","action":["mercury-setup-keyboard"]},
+  "setup.keyboard.input-methods": {"icon":"","label":"Input Methods","action":["mercury-setup-input-method"],"terminal":true},
+  "setup.input": {"icon":"","label":"Input","description":"Generated niri input settings","action":["mercury-launch-editor","~/.config/mercury/niri/input.kdl"]},
+  "setup.region": {"icon":"󰇧","label":"Region","aliases":["region"]},
+  "setup.region.language": {"icon":"","label":"Language","list":["mercury-setup-region","languages"],"current":["mercury-setup-region","language"],"apply":["mercury-setup-region","set-language"],"terminal":true},
+  "setup.region.formats": {"icon":"󰃰","label":"Formats","description":"How dates, times, numbers and units are written","list":["mercury-setup-region","languages"],"current":["mercury-setup-region","formats"],"apply":["mercury-setup-region","set-formats"],"terminal":true},
+  "setup.region.timezone": {"icon":"","label":"Timezone","aliases":["timezone"],"list":["timedatectl","list-timezones"],"current":["mercury-setup-region","timezone"],"apply":["mercury-setup-region","set-timezone"]},
+  "setup.network": {"icon":"󰛳","label":"Network","aliases":["network"]},
+  "setup.network.dns": {"icon":"󰇖","label":"DNS","aliases":["dns"]},
+  "setup.network.dns.dhcp": {"icon":"󰩟","label":"DHCP","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","DHCP","mercury-network-dns","status"],"action":["mercury-network-dns","set","DHCP"],"terminal":true},
+  "setup.network.dns.cloudflare": {"icon":"󰅟","label":"Cloudflare","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","Cloudflare","mercury-network-dns","status"],"action":["mercury-network-dns","set","Cloudflare"],"terminal":true},
+  "setup.network.dns.google": {"icon":"󰊭","label":"Google","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","Google","mercury-network-dns","status"],"action":["mercury-network-dns","set","Google"],"terminal":true},
+  "setup.network.dns.quad9": {"icon":"󰇖","label":"Quad9","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","Quad9","mercury-network-dns","status"],"action":["mercury-network-dns","set","Quad9"],"terminal":true},
+  "setup.network.dns.custom": {"icon":"","label":"Custom","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","Custom","mercury-network-dns","status"],"action":["mercury-network-dns","set","Custom"],"terminal":true},
+  "setup.network.band": {"icon":"󰖩","label":"Wi-Fi Band"},
+  "setup.network.band.auto": {"icon":"󰖩","label":"Auto","action":["mercury-network-band","auto"]},
+  "setup.network.band.2g": {"icon":"󰖩","label":"2.4 GHz","action":["mercury-network-band","2.4"]},
+  "setup.network.band.5g": {"icon":"󰖩","label":"5 GHz","action":["mercury-network-band","5"]},
+  "setup.network.band.6g": {"icon":"󰖩","label":"6 GHz","action":["mercury-network-band","6"]},
+  "setup.network.firewall": {"icon":"󰒃","label":"Firewall"},
+  "setup.network.firewall.status": {"icon":"󰒃","label":"Status","action":["mercury-network-firewall","status"],"terminal":true},
+  "setup.network.firewall.setup": {"icon":"󰒃","label":"Set Up","action":["mercury-network-firewall","setup"],"terminal":true},
+  "setup.network.hostname": {"icon":"󰌢","label":"Hostname","action":["mercury-setup-hostname"],"terminal":true},
+  "setup.network.qr": {"icon":"󰐲","label":"QR Code","aliases":["wifi-qr"],"when":{"all":[{"cmd":"qrencode"},["sh","-c","nmcli -t -f TYPE,STATE device 2>/dev/null | grep -q '^wifi:connected'","sh"]]},"action":["mercury-network-qr","--ascii"],"terminal":true},
+  "setup.dotfiles": {"icon":"","label":"Dotfiles"},
+  "setup.dotfiles.list": {"icon":"","label":"List","action":["mercury-dotfiles-list"],"terminal":true},
+  "setup.dotfiles.install": {"icon":"","label":"Install","action":["mercury-dotfiles-install"],"terminal":true},
+
+  // Install. Rows run mercury-pkg-aur-add, which installs official packages with pacman and
+
+  // only goes to the AUR (bootstrapping yay) for the rest. `disabled` marks what is installed.
+  "install.package": {"icon":"󰣇","label":"Package","action":["mercury-pkg-install"],"terminal":true},
+  "install.aur": {"icon":"󰣇","label":"AUR","action":["mercury-pkg-install","--aur"],"terminal":true},
+  "install.style": {"icon":"","label":"Style"},
+  "install.style.theme": {"icon":"󰸌","label":"Theme","action":["mercury-install-theme"],"terminal":true},
+  "install.style.background": {"icon":"","label":"Background","action":["mercury-install-background"],"terminal":true},
+  "install.style.icons": {"icon":"󰠱","label":"Icons","action":["mercury-install-icons"],"terminal":true},
+  "install.style.font": {"icon":"","label":"Font"},
+  "install.style.font.cascadia": {"icon":"","label":"Cascadia Mono","disabled":{"pkg":"ttf-cascadia-mono-nerd"},"action":["mercury-install-font","ttf-cascadia-mono-nerd","CaskaydiaMono Nerd Font"],"terminal":true},
+  "install.style.font.meslo": {"icon":"","label":"Meslo LG Mono","disabled":{"pkg":"ttf-meslo-nerd"},"action":["mercury-install-font","ttf-meslo-nerd","MesloLGL Nerd Font"],"terminal":true},
+  "install.style.font.fira": {"icon":"","label":"Fira Code","disabled":{"pkg":"ttf-firacode-nerd"},"action":["mercury-install-font","ttf-firacode-nerd","FiraCode Nerd Font"],"terminal":true},
+  "install.style.font.victor": {"icon":"","label":"Victor Code","disabled":{"pkg":"ttf-victor-mono-nerd"},"action":["mercury-install-font","ttf-victor-mono-nerd","VictorMono Nerd Font"],"terminal":true},
+  "install.style.font.bitstream": {"icon":"","label":"Bitstream Vera Mono","disabled":{"pkg":"ttf-bitstream-vera-mono-nerd"},"action":["mercury-install-font","ttf-bitstream-vera-mono-nerd","BitstromWera Nerd Font"],"terminal":true},
+  "install.style.font.iosevka": {"icon":"","label":"Iosevka","disabled":{"pkg":"ttf-iosevka-nerd"},"action":["mercury-install-font","ttf-iosevka-nerd","Iosevka Nerd Font Mono"],"terminal":true},
+  "install.style.font.jetbrains": {"icon":"","label":"JetBrains Mono","disabled":{"pkg":"ttf-jetbrains-mono-nerd"},"action":["mercury-install-font","ttf-jetbrains-mono-nerd","JetBrainsMono Nerd Font"],"terminal":true},
+  "install.ai": {"icon":"󱚤","label":"AI"},
+  "install.ai.desktop": {"icon":"󰍹","label":"Desktop"},
+  "install.ai.desktop.claude": {"icon":"","label":"Claude Desktop","when":{"hw":"x86"},"disabled":{"pkg":"claude-desktop"},"action":["mercury-pkg-aur-add","claude-desktop"],"terminal":true},
+  "install.ai.desktop.lm-studio": {"icon":"","label":"LM Studio","when":{"hw":"x86"},"disabled":{"pkg":"lmstudio-bin"},"action":["mercury-pkg-aur-add","lmstudio-bin"],"terminal":true},
+  "install.ai.desktop.opencode": {"icon":"","label":"OpenCode Desktop","when":{"hw":"x86"},"disabled":{"pkg":"opencode-desktop-bin"},"action":["mercury-pkg-aur-add","opencode-desktop-bin"],"terminal":true},
+  "install.ai.desktop.perplexity": {"icon":"","label":"Perplexity","when":{"hw":"x86"},"disabled":{"pkg":"perplexity-bin"},"action":["mercury-pkg-aur-add","perplexity-bin"],"terminal":true},
+  "install.ai.desktop.antigravity": {"icon":"","label":"Antigravity Desktop","when":{"hw":"x86"},"disabled":{"pkg":"antigravity"},"action":["mercury-pkg-aur-add","antigravity"],"terminal":true},
+  "install.ai.desktop.amp": {"icon":"","label":"Amp Desktop","when":{"hw":"x86"},"disabled":{"pkg":"amp-desktop-bin"},"action":["mercury-pkg-aur-add","amp-desktop-bin"],"terminal":true},
+  "install.ai.desktop.t3-code": {"icon":"","label":"T3 Code","when":{"hw":"x86"},"disabled":{"pkg":"t3code-bin"},"action":["mercury-pkg-aur-add","t3code-bin"],"terminal":true},
+  "install.ai.desktop.openclaw": {"icon":"","label":"OpenClaw","disabled":{"pkg":"openclaw"},"action":["mercury-pkg-aur-add","openclaw"],"terminal":true},
+  "install.ai.cli": {"icon":"","label":"CLI"},
+  "install.ai.cli.claude": {"icon":"","label":"Claude Code","disabled":{"pkg":"claude-code"},"action":["mercury-pkg-aur-add","claude-code"],"terminal":true},
+  "install.ai.cli.codex": {"icon":"","label":"Codex","disabled":{"pkg":"openai-codex"},"action":["mercury-pkg-aur-add","openai-codex"],"terminal":true},
+  "install.ai.cli.opencode": {"icon":"","label":"OpenCode","disabled":{"pkg":"opencode"},"action":["mercury-pkg-aur-add","opencode"],"terminal":true},
+  "install.ai.cli.gemini": {"icon":"","label":"Gemini CLI","disabled":{"pkg":"gemini-cli"},"action":["mercury-pkg-aur-add","gemini-cli"],"terminal":true},
+  "install.ai.cli.copilot": {"icon":"","label":"GitHub Copilot","disabled":{"pkg":"github-copilot-cli"},"action":["mercury-pkg-aur-add","github-copilot-cli"],"terminal":true},
+  "install.ai.cli.crush": {"icon":"","label":"Crush","disabled":{"pkg":"crush-bin"},"action":["mercury-pkg-aur-add","crush-bin"],"terminal":true},
+  "install.ai.cli.cursor": {"icon":"","label":"Cursor CLI","disabled":{"pkg":"cursor-cli"},"action":["mercury-pkg-aur-add","cursor-cli"],"terminal":true},
+  "install.ai.cli.qwen": {"icon":"","label":"Qwen Code","disabled":{"pkg":"qwen-code"},"action":["mercury-pkg-aur-add","qwen-code"],"terminal":true},
+  "install.ai.cli.kimi": {"icon":"","label":"Kimi Code","disabled":{"pkg":"kimi-code"},"action":["mercury-pkg-aur-add","kimi-code"],"terminal":true},
+  "install.ai.cli.herdr": {"icon":"","label":"Herdr","disabled":{"pkg":"herdr-bin"},"action":["mercury-pkg-aur-add","herdr-bin"],"terminal":true},
+  "install.ai.cli.ollama": {"icon":"","label":"Ollama","disabled":{"cmd":"ollama"},"action":["mercury-install-service","ollama"],"terminal":true},
+  "install.cli": {"icon":"","label":"CLI"},
+  "install.cli.github": {"icon":"","label":"GitHub","disabled":{"pkg":"github-cli"},"action":["mercury-pkg-aur-add","github-cli"],"terminal":true},
+  "install.cli.cloudflare": {"icon":"󰅟","label":"Cloudflare","disabled":{"pkg":"cloudflared"},"action":["mercury-pkg-aur-add","cloudflared"],"terminal":true},
+  "install.cli.hunk": {"icon":"","label":"Hunk","disabled":{"pkg":"hunk"},"action":["mercury-pkg-aur-add","hunk"],"terminal":true},
+  "install.cli.lazygit": {"icon":"","label":"Lazygit","disabled":{"pkg":"lazygit"},"action":["mercury-pkg-aur-add","lazygit"],"terminal":true},
+  "install.cli.lazydocker": {"icon":"","label":"Lazydocker","disabled":{"pkg":"lazydocker"},"action":["mercury-pkg-aur-add","lazydocker"],"terminal":true},
+  "install.service": {"icon":"","label":"Service"},
+  "install.service.1password": {"icon":"󰢁","label":"1Password","when":{"hw":"x86"},"disabled":{"pkg":"1password"},"action":["mercury-pkg-aur-add","1password","1password-cli"],"terminal":true},
+  "install.service.bitwarden": {"icon":"󰟵","label":"Bitwarden","disabled":{"pkg":"bitwarden"},"action":["mercury-pkg-aur-add","bitwarden","bitwarden-cli"],"terminal":true},
+  "install.service.dropbox": {"icon":"","label":"Dropbox","when":{"all":[{"hw":"x86"},["sh","-c","[ \"$(getconf PAGESIZE)\" = 4096 ]"]]},"disabled":{"pkg":"dropbox"},"action":["mercury-install-service","dropbox"],"terminal":true},
+  "install.service.localsend": {"icon":"","label":"LocalSend","disabled":{"cmd":"localsend"},"action":["mercury-pkg-aur-add","localsend-bin"],"terminal":true},
+  "install.service.nordvpn": {"icon":"󱇱","label":"NordVPN","when":{"hw":"x86"},"disabled":{"pkg":"nordvpn-bin"},"action":["mercury-install-service","nordvpn"],"terminal":true},
+  "install.service.notion": {"icon":"","label":"Notion","disabled":{"pkg":"notion-app-electron"},"action":["mercury-pkg-aur-add","notion-app-electron"],"terminal":true},
+  "install.service.signal": {"icon":"󰭹","label":"Signal","disabled":{"pkg":"signal-desktop"},"action":["mercury-pkg-aur-add","signal-desktop"],"terminal":true},
+  "install.service.slack": {"icon":"󰒱","label":"Slack","when":{"hw":"x86"},"disabled":{"pkg":"slack-desktop"},"action":["mercury-pkg-aur-add","slack-desktop"],"terminal":true},
+  "install.service.tailscale": {"icon":"","label":"Tailscale","disabled":{"pkg":"tailscale"},"action":["mercury-install-service","tailscale"],"terminal":true},
+  "install.service.docker": {"icon":"󰡨","label":"Docker","disabled":{"pkg":"docker"},"action":["mercury-install-service","docker"],"terminal":true},
+  "install.development": {"icon":"󰵮","label":"Development"},
+  "install.development.rails": {"icon":"󰫏","label":"Ruby on Rails","disabled":["mercury-install-dev-env","--installed","ruby"],"action":["mercury-install-dev-env","ruby"],"terminal":true},
+  "install.development.javascript": {"icon":"","label":"JavaScript"},
+  "remove.development.javascript": {"icon":"","label":"JavaScript","title":"Remove"},
+  "install.development.javascript.node": {"icon":"","label":"Node.js","disabled":["mercury-install-dev-env","--installed","node"],"action":["mercury-install-dev-env","node"],"terminal":true},
+  "install.development.javascript.bun": {"icon":"","label":"Bun","disabled":["mercury-install-dev-env","--installed","bun"],"action":["mercury-install-dev-env","bun"],"terminal":true},
+  "install.development.javascript.deno": {"icon":"","label":"Deno","disabled":["mercury-install-dev-env","--installed","deno"],"action":["mercury-install-dev-env","deno"],"terminal":true},
+  "install.development.go": {"icon":"","label":"Go","disabled":["mercury-install-dev-env","--installed","go"],"action":["mercury-install-dev-env","go"],"terminal":true},
+  "install.development.php": {"icon":"","label":"PHP"},
+  "remove.development.php": {"icon":"","label":"PHP","title":"Remove"},
+  "install.development.php.php": {"icon":"","label":"PHP","disabled":["mercury-install-dev-env","--installed","php"],"action":["mercury-install-dev-env","php"],"terminal":true},
+  "install.development.php.laravel": {"icon":"","label":"Laravel","disabled":["mercury-install-dev-env","--installed","laravel"],"action":["mercury-install-dev-env","laravel"],"terminal":true},
+  "install.development.php.symfony": {"icon":"","label":"Symfony","disabled":["mercury-install-dev-env","--installed","symfony"],"action":["mercury-install-dev-env","symfony"],"terminal":true},
+  "install.development.python": {"icon":"","label":"Python","disabled":["mercury-install-dev-env","--installed","python"],"action":["mercury-install-dev-env","python"],"terminal":true},
+  "install.development.elixir": {"icon":"","label":"Elixir"},
+  "remove.development.elixir": {"icon":"","label":"Elixir","title":"Remove"},
+  "install.development.elixir.elixir": {"icon":"","label":"Elixir","disabled":["mercury-install-dev-env","--installed","elixir"],"action":["mercury-install-dev-env","elixir"],"terminal":true},
+  "install.development.elixir.phoenix": {"icon":"","label":"Phoenix","disabled":["mercury-install-dev-env","--installed","phoenix"],"action":["mercury-install-dev-env","phoenix"],"terminal":true},
+  "install.development.zig": {"icon":"","label":"Zig","disabled":["mercury-install-dev-env","--installed","zig"],"action":["mercury-install-dev-env","zig"],"terminal":true},
+  "install.development.rust": {"icon":"","label":"Rust","disabled":["mercury-install-dev-env","--installed","rust"],"action":["mercury-install-dev-env","rust"],"terminal":true},
+  "install.development.java": {"icon":"","label":"Java","disabled":["mercury-install-dev-env","--installed","java"],"action":["mercury-install-dev-env","java"],"terminal":true},
+  "install.development.dotnet": {"icon":"","label":".NET","disabled":["mercury-install-dev-env","--installed","dotnet"],"action":["mercury-install-dev-env","dotnet"],"terminal":true},
+  "install.development.ocaml": {"icon":"","label":"OCaml","disabled":["mercury-install-dev-env","--installed","ocaml"],"action":["mercury-install-dev-env","ocaml"],"terminal":true},
+  "install.development.clojure": {"icon":"","label":"Clojure","disabled":["mercury-install-dev-env","--installed","clojure"],"action":["mercury-install-dev-env","clojure"],"terminal":true},
+  "install.development.scala": {"icon":"","label":"Scala","disabled":["mercury-install-dev-env","--installed","scala"],"action":["mercury-install-dev-env","scala"],"terminal":true},
+  "install.development.docker-dbs": {"icon":"","label":"Docker DB","when":{"cmd":"docker"},"action":["mercury-install-docker-dbs"],"terminal":true},
+  "install.editor": {"icon":"","label":"Editor"},
+  "install.editor.vscode": {"icon":"","label":"VSCode","disabled":{"pkg":"visual-studio-code-bin"},"action":["mercury-pkg-aur-add","visual-studio-code-bin"],"terminal":true},
+  "install.editor.cursor": {"icon":"","label":"Cursor","when":{"hw":"x86"},"disabled":{"pkg":"cursor-bin"},"action":["mercury-pkg-aur-add","cursor-bin"],"terminal":true},
+  "install.editor.zed": {"icon":"","label":"Zed","disabled":{"pkg":"zed"},"action":["mercury-pkg-aur-add","zed"],"terminal":true},
+  "install.editor.sublime": {"icon":"","label":"Sublime Text","when":{"hw":"x86"},"disabled":{"pkg":"sublime-text-4"},"action":["mercury-pkg-aur-add","sublime-text-4"],"terminal":true},
+  "install.editor.neovim": {"icon":"","label":"Neovim","disabled":{"pkg":"neovim"},"action":["mercury-pkg-aur-add","neovim"],"terminal":true},
+  "install.editor.helix": {"icon":"","label":"Helix","disabled":{"pkg":"helix"},"action":["mercury-pkg-aur-add","helix"],"terminal":true},
+  "install.editor.vim": {"icon":"","label":"Vim","disabled":{"pkg":"vim"},"action":["mercury-pkg-aur-add","vim"],"terminal":true},
+  "install.editor.emacs": {"icon":"","label":"Emacs","disabled":{"anyPkg":["emacs-wayland","emacs","emacs-nox"]},"action":["mercury-pkg-aur-add","emacs-wayland"],"terminal":true},
+  "install.editor.plain": {"icon":"","label":"Plain (Text Editor)","disabled":{"pkg":"gnome-text-editor"},"action":["mercury-pkg-aur-add","gnome-text-editor"],"terminal":true},
+  "install.browser": {"icon":"","label":"Browser"},
+  "install.browser.chromium": {"icon":"","label":"Chromium","disabled":{"pkg":"chromium"},"action":["mercury-pkg-aur-add","chromium"],"terminal":true},
+  "install.browser.chrome": {"icon":"","label":"Chrome","when":{"hw":"x86"},"disabled":{"pkg":"google-chrome"},"action":["mercury-pkg-aur-add","google-chrome"],"terminal":true},
+  "install.browser.edge": {"icon":"󰇩","label":"Edge","when":{"hw":"x86"},"disabled":{"pkg":"microsoft-edge-stable-bin"},"action":["mercury-pkg-aur-add","microsoft-edge-stable-bin"],"terminal":true},
+  "install.browser.brave": {"icon":"","label":"Brave","disabled":{"pkg":"brave-bin"},"action":["mercury-pkg-aur-add","brave-bin"],"terminal":true},
+  "install.browser.brave-origin": {"icon":"","label":"Brave Origin","disabled":{"pkg":"brave-origin-bin"},"action":["mercury-pkg-aur-add","brave-origin-bin"],"terminal":true},
+  "install.browser.firefox": {"icon":"","label":"Firefox","disabled":{"pkg":"firefox"},"action":["mercury-pkg-aur-add","firefox"],"terminal":true},
+  "install.browser.zen": {"icon":"󰖟","label":"Zen","disabled":{"pkg":"zen-browser-bin"},"action":["mercury-pkg-aur-add","zen-browser-bin"],"terminal":true},
+  "install.browser.ladybird": {"icon":"","label":"Ladybird","when":{"hw":"x86"},"disabled":{"pkg":"ladybird-bin"},"action":["mercury-pkg-aur-add","ladybird-bin"],"terminal":true},
+  "install.terminal": {"icon":"","label":"Terminal"},
+  "install.terminal.alacritty": {"icon":"","label":"Alacritty","disabled":{"pkg":"alacritty"},"action":["mercury-pkg-aur-add","alacritty"],"terminal":true},
+  "install.terminal.foot": {"icon":"","label":"Foot","disabled":{"pkg":"foot"},"action":["mercury-pkg-aur-add","foot"],"terminal":true},
+  "install.terminal.ghostty": {"icon":"","label":"Ghostty","disabled":{"pkg":"ghostty"},"action":["mercury-pkg-aur-add","ghostty"],"terminal":true},
+  "install.terminal.kitty": {"icon":"","label":"Kitty","disabled":{"pkg":"kitty"},"action":["mercury-pkg-aur-add","kitty"],"terminal":true},
+  "install.tui": {"icon":"","label":"TUI","description":"Add a terminal program to the app launcher","action":["mercury-install-tui"],"terminal":true},
+
+  // Remove
+  "remove.package": {"icon":"󰣇","label":"Package","action":["mercury-pkg-remove"],"terminal":true},
+  "remove.ai": {"icon":"󱚤","label":"AI","title":"Remove"},
+  "remove.ai.desktop": {"icon":"󰍹","label":"Desktop","title":"Remove"},
+  "remove.ai.cli": {"icon":"","label":"CLI","title":"Remove"},
+  "remove.cli": {"icon":"","label":"CLI","title":"Remove"},
+  "remove.service": {"icon":"","label":"Services","title":"Remove"},
+  "remove.development": {"icon":"󰵮","label":"Development","title":"Remove"},
+  "remove.editor": {"icon":"","label":"Editor","title":"Remove"},
+  "remove.browser": {"icon":"","label":"Browser","title":"Remove"},
+  "remove.terminal": {"icon":"","label":"Terminal","title":"Remove"},
+  "remove.theme": {"icon":"󰸌","label":"Theme","list":["mercury-remove-theme","--list"],"apply":["mercury-remove-theme"],"terminal":true},
+  "remove.font": {"icon":"","label":"Font","list":["mercury-install-font","--list-installed"],"apply":["mercury-pkg-drop"],"terminal":true},
+  "remove.tui": {"icon":"","label":"TUI","when":{"glob":"~/.local/share/applications/mercury-tui-*.desktop"},"list":["mercury-install-tui","--list"],"apply":["mercury-install-tui","--remove"]},
+  "remove.ai.desktop.claude": {"icon":"","label":"Claude Desktop","when":{"pkg":"claude-desktop"},"action":["mercury-pkg-drop","claude-desktop"],"terminal":true},
+  "remove.ai.desktop.lm-studio": {"icon":"","label":"LM Studio","when":{"pkg":"lmstudio-bin"},"action":["mercury-pkg-drop","lmstudio-bin"],"terminal":true},
+  "remove.ai.desktop.opencode": {"icon":"","label":"OpenCode Desktop","when":{"pkg":"opencode-desktop-bin"},"action":["mercury-pkg-drop","opencode-desktop-bin"],"terminal":true},
+  "remove.ai.desktop.perplexity": {"icon":"","label":"Perplexity","when":{"pkg":"perplexity-bin"},"action":["mercury-pkg-drop","perplexity-bin"],"terminal":true},
+  "remove.ai.desktop.antigravity": {"icon":"","label":"Antigravity Desktop","when":{"pkg":"antigravity"},"action":["mercury-pkg-drop","antigravity"],"terminal":true},
+  "remove.ai.desktop.amp": {"icon":"","label":"Amp Desktop","when":{"pkg":"amp-desktop-bin"},"action":["mercury-pkg-drop","amp-desktop-bin"],"terminal":true},
+  "remove.ai.desktop.t3-code": {"icon":"","label":"T3 Code","when":{"pkg":"t3code-bin"},"action":["mercury-pkg-drop","t3code-bin"],"terminal":true},
+  "remove.ai.desktop.openclaw": {"icon":"","label":"OpenClaw","when":{"pkg":"openclaw"},"action":["mercury-pkg-drop","openclaw"],"terminal":true},
+  "remove.ai.cli.claude": {"icon":"","label":"Claude Code","when":{"pkg":"claude-code"},"action":["mercury-pkg-drop","claude-code"],"terminal":true},
+  "remove.ai.cli.codex": {"icon":"","label":"Codex","when":{"pkg":"openai-codex"},"action":["mercury-pkg-drop","openai-codex"],"terminal":true},
+  "remove.ai.cli.opencode": {"icon":"","label":"OpenCode","when":{"pkg":"opencode"},"action":["mercury-pkg-drop","opencode"],"terminal":true},
+  "remove.ai.cli.gemini": {"icon":"","label":"Gemini CLI","when":{"pkg":"gemini-cli"},"action":["mercury-pkg-drop","gemini-cli"],"terminal":true},
+  "remove.ai.cli.copilot": {"icon":"","label":"GitHub Copilot","when":{"pkg":"github-copilot-cli"},"action":["mercury-pkg-drop","github-copilot-cli"],"terminal":true},
+  "remove.ai.cli.crush": {"icon":"","label":"Crush","when":{"pkg":"crush-bin"},"action":["mercury-pkg-drop","crush-bin"],"terminal":true},
+  "remove.ai.cli.cursor": {"icon":"","label":"Cursor CLI","when":{"pkg":"cursor-cli"},"action":["mercury-pkg-drop","cursor-cli"],"terminal":true},
+  "remove.ai.cli.qwen": {"icon":"","label":"Qwen Code","when":{"pkg":"qwen-code"},"action":["mercury-pkg-drop","qwen-code"],"terminal":true},
+  "remove.ai.cli.kimi": {"icon":"","label":"Kimi Code","when":{"pkg":"kimi-code"},"action":["mercury-pkg-drop","kimi-code"],"terminal":true},
+  "remove.ai.cli.herdr": {"icon":"","label":"Herdr","when":{"pkg":"herdr-bin"},"action":["mercury-pkg-drop","herdr-bin"],"terminal":true},
+  "remove.ai.cli.ollama": {"icon":"","label":"Ollama","when":{"anyPkg":["ollama","ollama-cuda","ollama-rocm"]},"action":["mercury-pkg-drop","ollama","ollama-cuda","ollama-rocm"],"terminal":true},
+  "remove.cli.github": {"icon":"","label":"GitHub","when":{"pkg":"github-cli"},"action":["mercury-pkg-drop","github-cli"],"terminal":true},
+  "remove.cli.cloudflare": {"icon":"󰅟","label":"Cloudflare","when":{"pkg":"cloudflared"},"action":["mercury-pkg-drop","cloudflared"],"terminal":true},
+  "remove.cli.hunk": {"icon":"","label":"Hunk","when":{"pkg":"hunk"},"action":["mercury-pkg-drop","hunk"],"terminal":true},
+  "remove.cli.lazygit": {"icon":"","label":"Lazygit","when":{"pkg":"lazygit"},"action":["mercury-pkg-drop","lazygit"],"terminal":true},
+  "remove.cli.lazydocker": {"icon":"","label":"Lazydocker","when":{"pkg":"lazydocker"},"action":["mercury-pkg-drop","lazydocker"],"terminal":true},
+  "remove.service.1password": {"icon":"󰢁","label":"1Password","when":{"pkg":"1password"},"action":["mercury-pkg-drop","1password","1password-cli"],"terminal":true},
+  "remove.service.bitwarden": {"icon":"󰟵","label":"Bitwarden","when":{"pkg":"bitwarden"},"action":["mercury-pkg-drop","bitwarden","bitwarden-cli"],"terminal":true},
+  "remove.service.dropbox": {"icon":"","label":"Dropbox","when":{"pkg":"dropbox"},"action":["mercury-pkg-drop","dropbox"],"terminal":true},
+  "remove.service.localsend": {"icon":"","label":"LocalSend","when":{"anyPkg":["localsend-bin","localsend"]},"action":["mercury-pkg-drop","localsend-bin","localsend"],"terminal":true},
+  "remove.service.nordvpn": {"icon":"󱇱","label":"NordVPN","when":{"pkg":"nordvpn-bin"},"action":["mercury-pkg-drop","nordvpn-bin"],"terminal":true},
+  "remove.service.notion": {"icon":"","label":"Notion","when":{"pkg":"notion-app-electron"},"action":["mercury-pkg-drop","notion-app-electron"],"terminal":true},
+  "remove.service.signal": {"icon":"󰭹","label":"Signal","when":{"pkg":"signal-desktop"},"action":["mercury-pkg-drop","signal-desktop"],"terminal":true},
+  "remove.service.slack": {"icon":"󰒱","label":"Slack","when":{"pkg":"slack-desktop"},"action":["mercury-pkg-drop","slack-desktop"],"terminal":true},
+  "remove.service.tailscale": {"icon":"","label":"Tailscale","when":{"pkg":"tailscale"},"action":["mercury-pkg-drop","tailscale"],"terminal":true},
+  "remove.service.docker": {"icon":"󰡨","label":"Docker","when":{"pkg":"docker"},"action":["mercury-pkg-drop","docker","docker-compose","docker-buildx"],"terminal":true},
+  "remove.development.rails": {"icon":"󰫏","label":"Ruby on Rails","when":["mercury-install-dev-env","--installed","ruby"],"action":["mercury-remove-dev-env","ruby"],"terminal":true},
+  "remove.development.javascript.node": {"icon":"","label":"Node.js","when":["mercury-install-dev-env","--installed","node"],"action":["mercury-remove-dev-env","node"],"terminal":true},
+  "remove.development.javascript.bun": {"icon":"","label":"Bun","when":["mercury-install-dev-env","--installed","bun"],"action":["mercury-remove-dev-env","bun"],"terminal":true},
+  "remove.development.javascript.deno": {"icon":"","label":"Deno","when":["mercury-install-dev-env","--installed","deno"],"action":["mercury-remove-dev-env","deno"],"terminal":true},
+  "remove.development.go": {"icon":"","label":"Go","when":["mercury-install-dev-env","--installed","go"],"action":["mercury-remove-dev-env","go"],"terminal":true},
+  "remove.development.php.php": {"icon":"","label":"PHP","when":["mercury-install-dev-env","--installed","php"],"action":["mercury-remove-dev-env","php"],"terminal":true},
+  "remove.development.php.laravel": {"icon":"","label":"Laravel","when":["mercury-install-dev-env","--installed","laravel"],"action":["mercury-remove-dev-env","laravel"],"terminal":true},
+  "remove.development.php.symfony": {"icon":"","label":"Symfony","when":["mercury-install-dev-env","--installed","symfony"],"action":["mercury-remove-dev-env","symfony"],"terminal":true},
+  "remove.development.python": {"icon":"","label":"Python","when":["mercury-install-dev-env","--installed","python"],"action":["mercury-remove-dev-env","python"],"terminal":true},
+  "remove.development.elixir.elixir": {"icon":"","label":"Elixir","when":["mercury-install-dev-env","--installed","elixir"],"action":["mercury-remove-dev-env","elixir"],"terminal":true},
+  "remove.development.elixir.phoenix": {"icon":"","label":"Phoenix","when":["mercury-install-dev-env","--installed","phoenix"],"action":["mercury-remove-dev-env","phoenix"],"terminal":true},
+  "remove.development.zig": {"icon":"","label":"Zig","when":["mercury-install-dev-env","--installed","zig"],"action":["mercury-remove-dev-env","zig"],"terminal":true},
+  "remove.development.rust": {"icon":"","label":"Rust","when":["mercury-install-dev-env","--installed","rust"],"action":["mercury-remove-dev-env","rust"],"terminal":true},
+  "remove.development.java": {"icon":"","label":"Java","when":["mercury-install-dev-env","--installed","java"],"action":["mercury-remove-dev-env","java"],"terminal":true},
+  "remove.development.dotnet": {"icon":"","label":".NET","when":["mercury-install-dev-env","--installed","dotnet"],"action":["mercury-remove-dev-env","dotnet"],"terminal":true},
+  "remove.development.ocaml": {"icon":"","label":"OCaml","when":["mercury-install-dev-env","--installed","ocaml"],"action":["mercury-remove-dev-env","ocaml"],"terminal":true},
+  "remove.development.clojure": {"icon":"","label":"Clojure","when":["mercury-install-dev-env","--installed","clojure"],"action":["mercury-remove-dev-env","clojure"],"terminal":true},
+  "remove.development.scala": {"icon":"","label":"Scala","when":["mercury-install-dev-env","--installed","scala"],"action":["mercury-remove-dev-env","scala"],"terminal":true},
+  "remove.editor.vscode": {"icon":"","label":"VSCode","when":{"pkg":"visual-studio-code-bin"},"action":["mercury-pkg-drop","visual-studio-code-bin"],"terminal":true},
+  "remove.editor.cursor": {"icon":"","label":"Cursor","when":{"pkg":"cursor-bin"},"action":["mercury-pkg-drop","cursor-bin"],"terminal":true},
+  "remove.editor.zed": {"icon":"","label":"Zed","when":{"pkg":"zed"},"action":["mercury-pkg-drop","zed"],"terminal":true},
+  "remove.editor.sublime": {"icon":"","label":"Sublime Text","when":{"pkg":"sublime-text-4"},"action":["mercury-pkg-drop","sublime-text-4"],"terminal":true},
+  "remove.editor.neovim": {"icon":"","label":"Neovim","when":{"pkg":"neovim"},"action":["mercury-pkg-drop","neovim"],"terminal":true},
+  "remove.editor.helix": {"icon":"","label":"Helix","when":{"pkg":"helix"},"action":["mercury-pkg-drop","helix"],"terminal":true},
+  "remove.editor.vim": {"icon":"","label":"Vim","when":{"pkg":"vim"},"action":["mercury-pkg-drop","vim"],"terminal":true},
+  "remove.editor.emacs": {"icon":"","label":"Emacs","when":{"pkg":"emacs-wayland"},"action":["mercury-pkg-drop","emacs-wayland"],"terminal":true},
+  "remove.editor.plain": {"icon":"","label":"Plain (Text Editor)","when":{"pkg":"gnome-text-editor"},"action":["mercury-pkg-drop","gnome-text-editor"],"terminal":true},
+  "remove.browser.chromium": {"icon":"","label":"Chromium","when":{"pkg":"chromium"},"action":["mercury-pkg-drop","chromium"],"terminal":true},
+  "remove.browser.chrome": {"icon":"","label":"Chrome","when":{"pkg":"google-chrome"},"action":["mercury-pkg-drop","google-chrome"],"terminal":true},
+  "remove.browser.edge": {"icon":"󰇩","label":"Edge","when":{"pkg":"microsoft-edge-stable-bin"},"action":["mercury-pkg-drop","microsoft-edge-stable-bin"],"terminal":true},
+  "remove.browser.brave": {"icon":"","label":"Brave","when":{"pkg":"brave-bin"},"action":["mercury-pkg-drop","brave-bin"],"terminal":true},
+  "remove.browser.brave-origin": {"icon":"","label":"Brave Origin","when":{"pkg":"brave-origin-bin"},"action":["mercury-pkg-drop","brave-origin-bin"],"terminal":true},
+  "remove.browser.firefox": {"icon":"","label":"Firefox","when":{"pkg":"firefox"},"action":["mercury-pkg-drop","firefox"],"terminal":true},
+  "remove.browser.zen": {"icon":"󰖟","label":"Zen","when":{"pkg":"zen-browser-bin"},"action":["mercury-pkg-drop","zen-browser-bin"],"terminal":true},
+  "remove.browser.ladybird": {"icon":"","label":"Ladybird","when":{"pkg":"ladybird-bin"},"action":["mercury-pkg-drop","ladybird-bin"],"terminal":true},
+  "remove.terminal.alacritty": {"icon":"","label":"Alacritty","when":{"pkg":"alacritty"},"action":["mercury-pkg-drop","alacritty"],"terminal":true},
+  "remove.terminal.foot": {"icon":"","label":"Foot","when":{"pkg":"foot"},"action":["mercury-pkg-drop","foot"],"terminal":true},
+  "remove.terminal.ghostty": {"icon":"","label":"Ghostty","when":{"pkg":"ghostty"},"action":["mercury-pkg-drop","ghostty"],"terminal":true},
+  "remove.terminal.kitty": {"icon":"","label":"Kitty","when":{"pkg":"kitty"},"action":["mercury-pkg-drop","kitty"],"terminal":true},
+  "remove.service.ssh-agent": {"icon":"󰣀","label":"SSH Agent","when":["systemctl","--user","-q","is-enabled","gcr-ssh-agent.socket"],"action":["mercury-security-ssh-agent","disable"],"terminal":true},
+  "remove.security": {"icon":"","label":"Security","title":"Remove"},
+  "remove.security.fingerprint": {"icon":"󰈷","label":"Fingerprint","when":{"pkg":"fprintd"},"action":["mercury-remove-security","fingerprint"],"terminal":true},
+  "remove.security.fido2": {"icon":"","label":"Fido2","when":{"pkg":"pam-u2f"},"action":["mercury-remove-security","fido2"],"terminal":true},
+  "remove.security.sshd": {"icon":"󰣀","label":"SSHD","when":["systemctl","is-enabled","--quiet","sshd"],"action":["mercury-remove-security","sshd"],"terminal":true},
+  "remove.security.sudoless-docker": {"icon":"󰡨","label":"Sudoless Docker","when":["mercury-setup-docker","--configured"],"action":["mercury-remove-security","sudoless-docker"],"terminal":true},
+  "remove.security.passwordless-sudo": {"icon":"󰟵","label":"Passwordless Sudo","action":["mercury-security-sudo","off"],"terminal":true},
+  "remove.security.passwordless-login": {"icon":"","label":"Passwordless Login","when":["mercury-setup-passwordless-login","--active"],"action":["mercury-setup-passwordless-login","disable"],"terminal":true},
+
+  // Update
+  "update.system": {"icon":"","label":"System","aliases":["update-system"],"description":"Packages (and the AUR when yay is set up)","action":["mercury-update-run"],"terminal":true},
+  "update.check": {"icon":"","label":"Check for Updates","action":["mercury-update-check"],"terminal":true},
+  "update.firmware": {"icon":"","label":"Firmware","when":{"cmd":"fwupdmgr"},"action":["mercury-update-firmware"],"terminal":true},
+  "update.install-firmware": {"icon":"","label":"Firmware (install fwupd)","when":{"not":{"cmd":"fwupdmgr"}},"action":["mercury-pkg-add","fwupd"],"terminal":true},
+  "update.kernel": {"icon":"","label":"Kernel","title":"Default kernel at boot","when":["mercury-update-kernel","--several"],"list":["mercury-update-kernel","list"],"current":["mercury-update-kernel","current"],"apply":["mercury-update-kernel","set"],"terminal":true},
+  "update.config": {"icon":"","label":"Config","title":"Reset to default"},
+  "update.config.shell": {"icon":"󰍜","label":"Shell Settings","action":["mercury-update-config","shell"],"terminal":true},
+  "update.config.menu": {"icon":"󰍜","label":"Menu Extensions","when":{"file":"~/.config/mercury/menu.json"},"action":["mercury-update-config","menu"],"terminal":true},
+  "update.config.niri": {"icon":"","label":"Niri Settings","description":"Gaps, window style, input and animations","action":["mercury-update-config","niri"],"terminal":true},
+  "update.config.tmux": {"icon":"","label":"Tmux","when":{"cmd":"tmux"},"action":["mercury-update-config","tmux"],"terminal":true},
+  "update.config.mercury": {"icon":"","label":"Mercury Install","description":"Re-run mercury-install (links, includes, state)","action":["mercury-update-config","install"],"terminal":true},
+  "update.config.dotfiles": {"icon":"","label":"Dotfiles","action":["mercury-dotfiles-install"],"terminal":true},
+  "update.themes": {"icon":"󰸌","label":"Extra Themes","when":["mercury-update-extras","--has","themes"],"action":["mercury-update-extras","themes"],"terminal":true},
+  "update.icons": {"icon":"󰠱","label":"Extra Icons","when":["mercury-update-extras","--has","icons"],"action":["mercury-update-extras","icons"],"terminal":true},
+  "update.process": {"icon":"","label":"Process","title":"Restart"},
+  "update.process.shell": {"icon":"󰍜","label":"Shell","action":["mercury-update-restart","shell"]},
+  "update.process.browser": {"icon":"󰖟","label":"Browser","action":["mercury-update-restart","browser"]},
+  "update.process.nightlight": {"icon":"","label":"Nightlight","when":{"cmd":"wlsunset"},"action":["mercury-update-restart","nightlight"]},
+  "update.hardware": {"icon":"󰇅","label":"Hardware","title":"Restart"},
+  "update.hardware.audio": {"icon":"","label":"Audio","action":["mercury-update-restart","audio"],"terminal":true},
+  "update.hardware.wifi": {"icon":"󱚾","label":"Wi-Fi","action":["mercury-update-restart","wifi"],"terminal":true},
+  "update.hardware.bluetooth": {"icon":"󰂯","label":"Bluetooth","action":["mercury-update-restart","bluetooth"],"terminal":true},
+  "update.hardware.trackpad": {"icon":"󰟸","label":"Trackpad","when":{"hw":"touchpad"},"action":["mercury-update-restart","trackpad"],"terminal":true},
+  "update.password": {"icon":"","label":"Password","action":["passwd"],"terminal":true},
+  "update.time": {"icon":"","label":"Time","action":["mercury-update-time"],"terminal":true},
 }

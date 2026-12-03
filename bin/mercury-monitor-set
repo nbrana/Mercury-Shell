@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 # mercury-monitor-set: save a mode, scale or position for one monitor, then apply it.
 # Settings are keyed by the monitor's make, model and serial, as Omarchy keys them, so a
-# dock that renames connectors keeps them. The state file, one line per monitor, is
+# dock that renames connectors keeps them. The state file, one tab-separated line per monitor
+# (identity, mode, position, scale, transform; "-" for unset), is
 # ~/.local/state/mercury/monitors. Every change rebuilds ~/.config/mercury/niri/outputs.kdl
 # from it, and niri is asked to reload its config.
 #
 # Usage:
-#   mercury-monitor-set NAME [--mode WxH[@R]] [--scale S] [--position X,Y]
-#   mercury-monitor-set NAME --reset       forget the saved settings for NAME
-# A field that is not given keeps its saved value. NAME is a connector (see mercury-monitor-list).
+#   mercury-monitor-set [--dry-run] NAME [--mode WxH[@R]|auto] [--scale S|auto]
+#                       [--position X,Y|auto] [--transform T]
+#   mercury-monitor-set [--dry-run] NAME --reset    forget the saved settings for NAME
+# A field that is not given keeps its saved value; "auto" (or --transform normal) forgets it so
+# niri picks its default. T is normal, 90, 180, 270, flipped, flipped-90, flipped-180 or
+# flipped-270 (counter-clockwise, as niri counts). NAME is a connector (see mercury-monitor-list).
+# --dry-run prints the outputs.kdl it would write and changes nothing.
 set -euo pipefail
 
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/mercury"
@@ -21,15 +26,20 @@ die() {
 }
 
 usage() {
-  echo "Usage: mercury-monitor-set NAME [--mode WxH[@R]] [--scale S] [--position X,Y]" >&2
-  echo "       mercury-monitor-set NAME --reset" >&2
+  echo "Usage: mercury-monitor-set [--dry-run] NAME [--mode WxH[@R]|auto] [--scale S|auto] [--position X,Y|auto] [--transform T]" >&2
+  echo "       mercury-monitor-set [--dry-run] NAME --reset" >&2
 }
 
 for tool in niri jq; do
   command -v "$tool" >/dev/null 2>&1 || die "needs $tool"
 done
 
-if [[ $# -lt 1 ]]; then
+dry_run=0
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=1
+  shift
+fi
+if [[ $# -lt 1 || ${1:-} == -* ]]; then
   usage
   exit 2
 fi
@@ -37,9 +47,18 @@ NAME="$1"
 shift
 [[ $NAME =~ ^[A-Za-z0-9._-]+$ ]] || die "bad output name: $NAME"
 
-mode="" scale="" pos="" reset=0
+mode="" scale="" pos="" transform="" reset=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --transform)
+      [[ $# -ge 2 ]] || die "--transform needs a value"
+      transform="$2"
+      shift 2
+      ;;
+    --dry-run)
+      dry_run=1
+      shift
+      ;;
     --mode)
       [[ $# -ge 2 ]] || die "--mode needs a value"
       mode="$2"
@@ -65,28 +84,31 @@ while [[ $# -gt 0 ]]; do
       ;;
     *)
       usage
-      die "unknown option: $1"
+      exit 2
       ;;
   esac
 done
 
-if [[ -n $mode ]] && [[ ! $mode =~ ^[0-9]+x[0-9]+(@[0-9]+(\.[0-9]+)?)?$ ]]; then
-  die "bad mode: $mode (use WxH or WxH@R)"
+if [[ -n $mode && $mode != auto ]] && [[ ! $mode =~ ^[0-9]+x[0-9]+(@[0-9]+(\.[0-9]+)?)?$ ]]; then
+  die "bad mode: $mode (use WxH, WxH@R or auto)"
 fi
-if [[ -n $scale ]]; then
+if [[ -n $transform ]] && [[ ! $transform =~ ^(normal|90|180|270|flipped|flipped-90|flipped-180|flipped-270)$ ]]; then
+  die "bad transform: $transform (normal, 90, 180, 270, flipped, flipped-90, flipped-180, flipped-270)"
+fi
+if [[ -n $scale && $scale != auto ]]; then
   if ! [[ $scale =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v s="$scale" 'BEGIN { exit !(s > 0 && s <= 10) }'; then
     die "bad scale: $scale (a number above 0 and up to 10)"
   fi
 fi
-if [[ -n $pos ]] && [[ ! $pos =~ ^-?[0-9]+,-?[0-9]+$ ]]; then
-  die "bad position: $pos (use X,Y in logical pixels)"
+if [[ -n $pos && $pos != auto ]] && [[ ! $pos =~ ^-?[0-9]+,-?[0-9]+$ ]]; then
+  die "bad position: $pos (use X,Y in logical pixels, or auto)"
 fi
 if [[ $reset -eq 1 ]]; then
-  if [[ -n $mode || -n $scale || -n $pos ]]; then
+  if [[ -n $mode || -n $scale || -n $pos || -n $transform ]]; then
     die "--reset takes no other options"
   fi
-elif [[ -z $mode && -z $scale && -z $pos ]]; then
-  die "nothing to set (give --mode, --scale or --position)"
+elif [[ -z $mode && -z $scale && -z $pos && -z $transform ]]; then
+  die "nothing to set (give --mode, --scale, --position or --transform)"
 fi
 
 # Identity: make, model and serial when niri has a serial, else the connector name.
@@ -100,14 +122,20 @@ if [[ $ident == *'"'* || $ident == *'\'* ]]; then
   die "identity has a quote or backslash, cannot write it: $ident"
 fi
 
-mkdir -p "$STATE_DIR"
-[[ -f $STATE ]] || : >"$STATE"
+if [[ $dry_run -eq 0 ]]; then
+  mkdir -p "$STATE_DIR"
+  [[ -f $STATE ]] || : >"$STATE"
+fi
+src_state="$STATE"
+[[ -f $src_state ]] || src_state=/dev/null
 
-# Saved values for this monitor, "-" for unset. Tab-separated so names keep spaces.
-old_mode="-" old_pos="-" old_scale="-"
-old=$(awk -F'\t' -v id="$ident" '$1 == id' "$STATE")
+# Saved values for this monitor, "-" for unset. Tab-separated so names keep spaces. Lines
+# saved before transforms existed have four fields; their transform reads as unset.
+old_mode="-" old_pos="-" old_scale="-" old_transform="-"
+old=$(awk -F'\t' -v id="$ident" '$1 == id' "$src_state")
 if [[ -n $old ]]; then
-  IFS=$'\t' read -r _ old_mode old_pos old_scale <<<"$old"
+  IFS=$'\t' read -r _ old_mode old_pos old_scale old_transform <<<"$old"
+  old_transform=${old_transform:--}
 fi
 # A first save records the scale niri uses now. niri keeps only the first output block for
 # each output, so a block without a scale would drop the scale that mercury.kdl sets for
@@ -116,43 +144,62 @@ if [[ -z $old && $old_scale == - ]]; then
   old_scale=$(niri msg -j outputs | jq -r --arg n "$NAME" '.[$n].logical.scale // "-"')
 fi
 
-new_mode=$old_mode new_pos=$old_pos new_scale=$old_scale
+new_mode=$old_mode new_pos=$old_pos new_scale=$old_scale new_transform=$old_transform
 if [[ -n $mode ]]; then new_mode=$mode; fi
 if [[ -n $pos ]]; then new_pos=$pos; fi
 if [[ -n $scale ]]; then new_scale=$scale; fi
+if [[ -n $transform ]]; then new_transform=$transform; fi
+if [[ $new_mode == auto ]]; then new_mode=-; fi
+if [[ $new_pos == auto ]]; then new_pos=-; fi
+if [[ $new_scale == auto ]]; then new_scale=-; fi
+if [[ $new_transform == normal ]]; then new_transform=-; fi
 
-# Rewrite the state file without this monitor, then add its line back unless resetting.
-tmp=$(mktemp "$STATE.XXXXXX")
-awk -F'\t' -v id="$ident" '$1 != id' "$STATE" >"$tmp"
+# The new state: every other monitor's line, then this one's unless resetting.
+if [[ $dry_run -eq 1 ]]; then new_state=$(mktemp); else new_state=$(mktemp "$STATE.XXXXXX"); fi
+trap 'rm -f "$new_state"' EXIT
+awk -F'\t' -v id="$ident" '$1 != id' "$src_state" >"$new_state"
 if [[ $reset -eq 0 ]]; then
-  printf '%s\t%s\t%s\t%s\n' "$ident" "$new_mode" "$new_pos" "$new_scale" >>"$tmp"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$ident" "$new_mode" "$new_pos" "$new_scale" "$new_transform" >>"$new_state"
 fi
-mv -f "$tmp" "$STATE"
 
-# Rebuild outputs.kdl from every saved monitor.
-mkdir -p "$(dirname "$OUT")"
-tmp=$(mktemp "$OUT.XXXXXX")
-{
+# outputs.kdl for a state file.
+render() {
   echo "// Mercury: monitor settings, rebuilt by mercury-monitor-set from $STATE."
   echo "// Change them with mercury-monitor-set rather than by hand."
-  while IFS=$'\t' read -r id m p s; do
+  while IFS=$'\t' read -r id m p s t; do
     [[ -n $id ]] || continue
     echo "output \"$id\" {"
     if [[ $m != - ]]; then echo "    mode \"$m\""; fi
     if [[ $s != - ]]; then echo "    scale $s"; fi
+    if [[ -n $t && $t != - ]]; then echo "    transform \"$t\""; fi
     if [[ $p != - ]]; then echo "    position x=${p%,*} y=${p#*,}"; fi
     echo "}"
-  done <"$STATE"
+  done <"$1"
 
   # GDK_SCALE follows the lowest saved scale, rounded, as Omarchy's monitor settings do.
-  lowest=$(awk -F'\t' '$4 != "-" { if (min == "" || $4 + 0 < min + 0) min = $4 } END { print min }' "$STATE")
+  lowest=$(awk -F'\t' '$4 != "-" { if (min == "" || $4 + 0 < min + 0) min = $4 } END { print min }' "$1")
   if [[ -n $lowest ]]; then
     gdk=$(awk -v s="$lowest" 'BEGIN { g = int(s + 0.5); if (g < 1) g = 1; print g }')
     echo "environment {"
     echo "    GDK_SCALE \"$gdk\""
     echo "}"
   fi
-} >"$tmp"
+}
+
+if [[ $dry_run -eq 1 ]]; then
+  echo "would save $NAME ($ident): mode=$new_mode position=$new_pos scale=$new_scale transform=$new_transform"
+  echo "would write $OUT:"
+  render "$new_state"
+  exit 0
+fi
+
+mv -f "$new_state" "$STATE"
+chmod 644 "$STATE"
+
+# Rebuild outputs.kdl from every saved monitor.
+mkdir -p "$(dirname "$OUT")"
+tmp=$(mktemp "$OUT.XXXXXX")
+render "$STATE" >"$tmp"
 chmod 644 "$tmp"
 mv -f "$tmp" "$OUT"
 
@@ -163,5 +210,5 @@ fi
 if [[ $reset -eq 1 ]]; then
   echo "reset $NAME ($ident)"
 else
-  echo "saved $NAME ($ident): mode=$new_mode position=$new_pos scale=$new_scale"
+  echo "saved $NAME ($ident): mode=$new_mode position=$new_pos scale=$new_scale transform=$new_transform"
 fi

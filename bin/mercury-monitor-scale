@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# mercury-monitor-scale: show, set, or step a monitor's scale (the focused one by default).
+# Port of omarchy-hyprland-monitor-scaling. Steps go through 1, 1.25, 1.5, 1.6, 2, 2.5, 3
+# and 4; the result is saved with mercury-monitor-set, so it survives a restart.
+# Bound to Super+Slash (up) and Super+Alt+Slash (down).
+# Usage: mercury-monitor-scale [--dry-run] [--monitor NAME] [up|down|SCALE]
+#   With no action it prints the current scale.
+set -euo pipefail
+
+SCALES=(1 1.25 1.5 1.6 2 2.5 3 4)
+
+usage() {
+  echo "Usage: mercury-monitor-scale [--dry-run] [--monitor NAME] [up|down|SCALE]" >&2
+  exit 2
+}
+
+for tool in niri jq awk; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "mercury-monitor-scale: needs $tool" >&2
+    exit 1
+  fi
+done
+
+dry_run=() name="" action=""
+while (($#)); do
+  case "$1" in
+    --dry-run) dry_run=(--dry-run); shift ;;
+    --monitor)
+      (($# >= 2)) || usage
+      name="$2"
+      shift 2
+      ;;
+    -h | --help) usage ;;
+    -*) usage ;;
+    *)
+      [[ -z $action ]] || usage
+      action="$1"
+      shift
+      ;;
+  esac
+done
+
+if [[ -z $name ]]; then
+  name=$(niri msg -j focused-output | jq -r '.name // empty')
+fi
+[[ $name =~ ^[A-Za-z0-9._-]+$ ]] || {
+  echo "mercury-monitor-scale: no monitor (give --monitor NAME)" >&2
+  exit 1
+}
+
+current=$(niri msg -j outputs | jq -r --arg n "$name" '.[$n].logical.scale // empty')
+[[ -n $current ]] || {
+  echo "mercury-monitor-scale: $name is not connected or is off" >&2
+  exit 1
+}
+
+case "$action" in
+  "")
+    echo "$current"
+    exit 0
+    ;;
+  up)
+    new=""
+    for s in "${SCALES[@]}"; do
+      if awk -v s="$s" -v c="$current" 'BEGIN { exit !(s > c + 0.001) }'; then new=$s; break; fi
+    done
+    ;;
+  down)
+    new=""
+    for s in "${SCALES[@]}"; do
+      if awk -v s="$s" -v c="$current" 'BEGIN { exit !(s < c - 0.001) }'; then new=$s; fi
+    done
+    ;;
+  *)
+    [[ $action =~ ^[0-9]+(\.[0-9]+)?$ ]] || usage
+    new=$action
+    ;;
+esac
+
+if [[ -z $new ]]; then
+  echo "$name is already at the $([[ $action == up ]] && echo largest || echo smallest) scale ($current)"
+  exit 0
+fi
+
+here=$(dirname "$(readlink -f "$0")")
+"$here/mercury-monitor-set" "${dry_run[@]}" "$name" --scale "$new"
+
+if ((${#dry_run[@]} == 0)) && command -v notify-send >/dev/null 2>&1; then
+  notify-send -a Mercury -u low -i video-display "Display scale ${new}x" "$name" 2>/dev/null || true
+fi

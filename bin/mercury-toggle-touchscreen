@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Turn the touchscreen on or off (niri `input { touch { off } }`, through the input.kdl
+# fragments of mercury-setup-niri-input). Port of omarchy-device-touchscreen.
+# Usage: mercury-toggle-touchscreen [--dry-run] on | off | toggle | status
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-toggle-touchscreen [--dry-run] on | off | toggle | status" >&2
+  exit 2
+}
+
+dry=()
+if [[ ${1:-} == --dry-run ]]; then dry=(--dry-run); shift; fi
+(($# == 1)) || usage
+
+state() {
+  if mercury-setup-niri-input get touchscreen input >/dev/null 2>&1; then echo off; else echo on; fi
+}
+
+notify() {
+  command -v notify-send >/dev/null 2>&1 && notify-send -a Mercury -t 2000 "$@" 2>/dev/null || true
+}
+
+off() {
+  printf 'touch {\n    off\n}\n' | mercury-setup-niri-input "${dry[@]}" set touchscreen input -
+  ((${#dry[@]})) || notify "Touchscreen disabled"
+}
+
+on() {
+  mercury-setup-niri-input "${dry[@]}" unset touchscreen
+  ((${#dry[@]})) || notify "Touchscreen enabled"
+}
+
+case $1 in
+  on) on ;;
+  off) off ;;
+  toggle) if [[ $(state) == on ]]; then off; else on; fi ;;
+  status) state ;;
+  *) usage ;;
+esac
