@@ -7,12 +7,16 @@
 #   obsidian     Obsidian            (Super+Shift+O)
 #   activity     btop in a terminal  (Super+Shift+T)
 #   tmux         tmux in a terminal  (Super+Alt+Return)
+#   files-cwd    file manager at the focused terminal's directory (Super+Alt+Shift+F)
+#   herdr        herdr in a terminal (Super+Ctrl+Return)
+#   docker       lazydocker in a terminal (Super+Shift+D)
+#   music        cliamp in a terminal (Super+Shift+Alt+M)
 # Terminal tools start through xdg-terminal-exec, so the default terminal runs them.
-# Usage: mercury-launch-app files|calculator|obsidian|activity|tmux
+# Usage: mercury-launch-app files|files-cwd|calculator|obsidian|activity|tmux|herdr|docker|music
 set -euo pipefail
 
 usage() {
-  echo "Usage: mercury-launch-app files|calculator|obsidian|activity|tmux" >&2
+  echo "Usage: mercury-launch-app files|files-cwd|calculator|obsidian|activity|tmux|herdr|docker|music" >&2
   exit 2
 }
 
@@ -25,11 +29,34 @@ case "$1" in
   obsidian) kind=app; candidates=(obsidian); install="obsidian" ;;
   activity) kind=term; candidates=(btop htop top); install="btop" ;;
   tmux) kind=term; candidates=(tmux); install="tmux" ;;
+  files-cwd) kind=app; candidates=(nautilus thunar dolphin nemo); install="nautilus (GNOME Files)" ;;
+  herdr) kind=term; candidates=(herdr); install="herdr-bin (AUR)" ;;
+  docker) kind=term; candidates=(lazydocker); install="lazydocker" ;;
+  music) kind=term; candidates=(cliamp); install="cliamp (AUR)" ;;
   *) usage ;;
 esac
 
 notify() {
   command -v notify-send >/dev/null 2>&1 && notify-send -a Mercury "$1" "$2" || true
+}
+
+# The working directory of the focused window's shell (the newest child of the window's
+# process that leads its own session), or $HOME when there is none.
+focused_cwd() {
+  local pid child shell_pid=0 stat session tty
+  pid=$(niri msg -j focused-window 2>/dev/null | jq -r '.pid // empty' 2>/dev/null || true)
+  [[ -n $pid ]] || { echo "$HOME"; return; }
+  for children_file in /proc/"$pid"/task/*/children; do
+    [[ -r $children_file ]] || continue
+    for child in $(<"$children_file"); do ((child > shell_pid)) && shell_pid=$child; done
+  done
+  if ((shell_pid > 0)) && read -r stat 2>/dev/null <"/proc/$shell_pid/stat"; then
+    read -r _ _ _ session tty _ <<<"${stat##*) }"
+    if ((session == shell_pid && tty != 0)); then
+      readlink -f "/proc/$shell_pid/cwd" 2>/dev/null && return
+    fi
+  fi
+  echo "$HOME"
 }
 
 found=""
@@ -44,6 +71,11 @@ if [[ -z $found ]]; then
   notify "Can't open $1" "Install $install."
   echo "mercury-launch-app: none of ${candidates[*]} is installed (install $install)" >&2
   exit 1
+fi
+
+if [[ $1 == files-cwd ]]; then
+  # nautilus and thunar take a path; dolphin and nemo too.
+  exec "$found" "$(focused_cwd)"
 fi
 
 if [[ $kind == term ]]; then

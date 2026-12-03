@@ -350,5 +350,20 @@ binds {
     Super+Shift+O hotkey-overlay-title="Obsidian" { spawn "mercury-launch-app" "obsidian"; }
     Super+Shift+T hotkey-overlay-title="Activity" { spawn "mercury-launch-app" "activity"; }
     Super+Alt+Return hotkey-overlay-title="Tmux" { spawn "mercury-launch-app" "tmux"; }
+    Super+Ctrl+Alt+R hotkey-overlay-title="Show reminders" { spawn "qs" "-c" "mercury" "ipc" "call" "reminders" "pending"; }
+    Super+Shift+Ctrl+R hotkey-overlay-title="Clear reminders" { spawn "qs" "-c" "mercury" "ipc" "call" "reminders" "clear"; }
+    Super+Alt+BracketLeft hotkey-overlay-title="Make webcam overlay smaller" { spawn "mercury-capture-webcam-resize" "smaller"; }
+    Super+Alt+BracketRight hotkey-overlay-title="Make webcam overlay larger" { spawn "mercury-capture-webcam-resize" "larger"; }
+    Shift+XF86AudioMute allow-when-locked=true hotkey-overlay-title="Switch audio output" { spawn "mercury-audio-output-switch"; }
+    Super+Alt+K hotkey-overlay-title="Tmux keybindings" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "learn.tmux-keybindings"; }
+    Super+Ctrl+K hotkey-overlay-title="Herdr keybindings" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "learn.herdr-keybindings"; }
+    Super+Shift+Alt+F hotkey-overlay-title="File manager (cwd)" { spawn "mercury-launch-app" "files-cwd"; }
+    Super+Ctrl+Return hotkey-overlay-title="Herdr" { spawn "mercury-launch-app" "herdr"; }
+    Super+Shift+D hotkey-overlay-title="Docker" { spawn "mercury-launch-app" "docker"; }
+    Super+Shift+Alt+M hotkey-overlay-title="Music TUI" { spawn "mercury-launch-app" "music"; }
+    Super+Shift+Alt+Minus hotkey-overlay-title="Shrink window height a little" { set-window-height "-5%"; }
+    Super+Shift+Alt+Equal hotkey-overlay-title="Expand window height a little" { set-window-height "+5%"; }
+    Super+Ctrl+Shift+Minus hotkey-overlay-title="Shrink window height a lot" { set-window-height "-25%"; }
+    Super+Ctrl+Shift+Equal hotkey-overlay-title="Expand window height a lot" { set-window-height "+25%"; }
     Super+Shift+Alt+B hotkey-overlay-title="Browser (private)" { spawn "mercury-default-app-browser" "launch" "--private"; }
 }

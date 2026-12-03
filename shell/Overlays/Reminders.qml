@@ -10,7 +10,8 @@ import qs.Ui
 // step 2 for the message. The due time is computed here and handed to ReminderStore,
 // which sends the notification when it is due. Up/Down pick a pending reminder and
 // Delete removes it. Escape closes.
-// Toggle: `qs -c mercury ipc call reminders toggle`.
+// IPC (`qs -c mercury ipc call reminders <fn>`): toggle, pending (pending ones as a notification),
+// clear (cancel all).
 Item {
   id: root
 
@@ -240,6 +241,14 @@ Item {
 
     function toggle(): void {
       root.toggle()
+    }
+
+    function pending(): void {
+      ReminderStore.summarize()
+    }
+
+    function clear(): void {
+      ReminderStore.clear()
     }
   }
 }
