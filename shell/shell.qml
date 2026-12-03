@@ -32,6 +32,7 @@ ShellRoot {
   Notifications {}
   Osd {}
   Polkit {}
+  Fingerprint {}
   Lock {
     id: lockScreen
   }

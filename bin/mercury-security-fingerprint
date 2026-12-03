@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Fingerprint login for sudo and polkit (fprintd + PAM). Status is read-only. Setup needs root, so this
-# prints the commands for you to run. Port of Omarchy's fingerprint setup without its full-screen panel
-# and without the lid-closed PAM gate (that gate calls Omarchy's omarchy-hw-laptop-closed).
-# Usage: mercury-security-fingerprint [status | setup]
+# Fingerprint login for sudo, polkit and the lock screen (fprintd + PAM). Port of Omarchy's
+# fingerprint setup, without its lid-closed PAM gate (that gate calls omarchy-hw-laptop-closed).
+#   status   read-only report
+#   setup    install the root helper (sudo, in a terminal: it asks), then open the full-screen
+#            panel (shell/Overlays/Fingerprint.qml), which does the rest behind one pkexec prompt
+#   manual   print the commands to run yourself instead
+# Usage: mercury-security-fingerprint [status | setup | manual]
 set -euo pipefail
 USER=${USER:-$(id -un)}
 
 usage() {
-  echo "Usage: mercury-security-fingerprint [status | setup]" >&2
+  echo "Usage: mercury-security-fingerprint [status | setup | manual]" >&2
   exit 2
 }
 
@@ -32,15 +35,29 @@ status() {
   echo "PAM polkit:        $polkit_pam"
 }
 
+# The libexec copy that pkexec runs as root (see bin/mercury-fingerprint-enroll).
+HELPER_SRC="$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/mercury-fingerprint-enroll"
+HELPER_DST=/usr/local/libexec/mercury/mercury-fingerprint-enroll
+
 setup() {
+  if [[ ! -f $HELPER_DST ]] || ! cmp -s -- "$HELPER_SRC" "$HELPER_DST"; then
+    echo "Installing the root helper for fingerprint setup: $HELPER_DST"
+    echo "(root runs this copy, never the one in the repo.)"
+    sudo install -Dm755 -o root -g root -- "$HELPER_SRC" "$HELPER_DST"
+  fi
+  exec qs -c mercury ipc call fingerprint open
+}
+
+manual() {
   cat <<'CMD'
-To set up fingerprint login, run these yourself, in order (they need root):
+To set up fingerprint login by hand, run these yourself, in order (they need root):
   sudo pacman -S --needed fprintd usbutils
   sudo fprintd-enroll "$USER"        # touch the sensor until it says Enrolled
   fprintd-verify                     # touch once more to check the match
 Then put fingerprint first in the sudo and polkit PAM stacks (skip a file that does not exist):
   grep -q pam_fprintd.so /etc/pam.d/sudo || sudo sed -i '1i auth      sufficient pam_fprintd.so' /etc/pam.d/sudo
   [ -f /etc/pam.d/polkit-1 ] && { grep -q pam_fprintd.so /etc/pam.d/polkit-1 || sudo sed -i '1i auth      sufficient pam_fprintd.so' /etc/pam.d/polkit-1; }
+  mercury-lock-pam install           # the lock screen's own fingerprint stack
 Test with: sudo -k && sudo true
 CMD
 }
@@ -48,5 +65,6 @@ CMD
 case "${1:-status}" in
   status) status ;;
   setup) setup ;;
+  manual) manual ;;
   *) usage ;;
 esac
