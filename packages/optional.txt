@@ -4,6 +4,15 @@
 # Screen sharing in apps (browsers, meeting tools)
 xdg-desktop-portal-gnome
 
+# Login screen. install.sh sets greetd up to start niri-session, but only when no other
+# display manager is enabled. Without one, log in on a tty and run niri-session.
+greetd
+greetd-tuigreet
+
+# Session services
+gnome-keyring           # Secret Service: browsers, editors and git credential helpers keep passwords here
+qt6-multimedia-ffmpeg   # video wallpapers (Overlays/BackgroundVideo.qml); a still frame shows without it
+
 # Bar widgets and menu entries
 tailscale               # Tailscale widget (start it with: sudo systemctl enable --now tailscaled)
 ufw                     # firewall status in the system menu
@@ -33,3 +42,65 @@ bat
 tmux
 btop
 fzf
+python-gobject          # desktop file chooser through the portal (mercury-launch-file-chooser, mercury-tailscale-send)
+
+# Tools the menu and panels already call (they hide or fail cleanly without them)
+tesseract               # Capture > Text (OCR) with mercury-capture-text
+tesseract-data-eng      # English OCR data for tesseract
+zbar                    # zbarimg: Capture > QR code (mercury-capture-qr)
+qrencode                # Wi-Fi QR code in the network panel (mercury-network-qr)
+ddcutil                 # external monitor brightness (mercury-display-brightness)
+fastfetch               # System > About
+ffmpegthumbnailer       # video wallpaper thumbnails (mercury-background-thumbs); Files' video thumbnails
+gum                     # styled prompts in terminal tools, themed by mercury-theme-set (gum.sh)
+
+# System support, as Omarchy installs it
+cups                    # printing (install.sh enables cups.socket)
+cups-filters
+cups-browsed            # driverless network printers appear on their own
+cups-pk-helper          # printer settings without a root shell
+system-config-printer   # printer settings
+avahi                   # mDNS: printers and .local names (install.sh enables avahi-daemon)
+nss-mdns                # .local names in every app (install.sh adds mdns_minimal to nsswitch.conf)
+sof-firmware            # audio on recent Intel laptops
+wireless-regdb          # Wi-Fi regulatory domain (mercury-hardware-setup sets the country)
+alsa-utils              # alsamixer, speaker-test
+rtkit                   # realtime scheduling for PipeWire
+bolt                    # Thunderbolt device authorisation
+udisks2                 # mounting drives from Files
+gvfs                    # Files: trash, network shares
+gvfs-mtp                # phones over USB
+gvfs-smb                # Windows shares
+gvfs-nfs                # NFS shares
+dosfstools              # format FAT drives
+exfatprogs              # format exFAT drives
+xdg-user-dirs           # Documents, Downloads, Pictures and the rest
+bash-completion
+man-db
+unzip
+plocate                 # locate (indexing skips /.snapshots, etc/systemd/system/plocate-updatedb.service.d)
+kernel-modules-hook     # keeps the running kernel's modules after a kernel update, until the reboot
+noto-fonts              # text in most scripts
+noto-fonts-cjk          # Chinese, Japanese and Korean text
+adwaita-cursors
+gnome-themes-extra      # Adwaita-dark for GTK 3 apps
+libsecret               # secret-tool; browsers' password store (with gnome-keyring)
+xdg-desktop-portal-gtk  # file chooser and settings portal fallback
+
+# Everyday command-line tools Omarchy installs
+imagemagick             # magick: image conversion in scripts
+ghostscript             # PDF printing and previews
+inotify-tools           # inotifywait (grub-btrfsd uses it too)
+xorg-xrandr             # X11 apps under xwayland-satellite that ask for the screen layout
+pipewire-libcamera      # newer laptop cameras (libcamera) in PipeWire apps
+inetutils               # hostname, telnet, ftp
+whois
+inxi                    # hardware summary for bug reports
+tldr                    # short command examples
+yt-dlp                  # video downloads
+expac                   # package queries
+
+# Development tools the dotfiles use (Neovim pickers, git)
+fd
+ripgrep
+lazygit

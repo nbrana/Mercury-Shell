@@ -6,10 +6,12 @@
 #                iconFamily once a font is set
 #   niri.kdl     focus ring and border colours, for niri's config to include
 #   ghostty.conf, foot.ini, alacritty.toml, kitty.conf, tmux.conf, btop.theme, neovim.lua,
-#   helix.toml, obsidian.css
+#   helix.toml, obsidian.css, vscode-theme.json, chromium.theme, qtengine.colors,
+#   fcitx5-theme.conf, gum.sh, keyboard.rgb
 #                only for the programs installed (Ghostty, kitty, btop, tmux and Helix are
 #                applied to running instances; Neovim reads its file at start; the Obsidian
-#                stylesheet is copied into each vault by mercury-theme-set-obsidian)
+#                stylesheet is copied into each vault by mercury-theme-set-obsidian; VS Code,
+#                browsers, Qt, fcitx5 and RGB keyboards through mercury-theme-set-<app>)
 # It also sets GNOME's colour scheme (dark or light, from the theme's `mode` or its background),
 # which GTK apps such as Files and browsers follow.
 #   background   the theme's first still, when the theme changes
@@ -199,12 +201,22 @@ if [[ -f $STATE/font ]]; then
   fi
 fi
 
-# Every template placeholder is a colour name, its _strip form (no #), or font_family.
+# Every template placeholder is a colour name, its _strip form (no #), its _rgb form
+# ("r,g,b"), theme_type (dark or light), font_family, or a mix as in Omarchy's templates:
+# {{ mix A B N% }} (N% of colour B into colour A), {{ mix_strip ... }}, {{ mix_rgb ... }}.
+hex_rgb() {
+  local hex=${1#\#}
+  printf '%d,%d,%d' "0x${hex:0:2}" "0x${hex:2:2}" "0x${hex:4:2}"
+}
 for key in "${!C[@]}"; do
   V[$key]=${C[$key]}
   V[${key}_strip]=${C[$key]#\#}
+  V[${key}_rgb]=$(hex_rgb "${C[$key]}")
 done
 V[font_family]=$font
+V[theme_type]=$mode
+
+MIX_RE='\{\{ (mix|mix_strip|mix_rgb) ([a-z_]+) ([a-z_]+) ([0-9]{1,3})%? \}\}'
 
 # render <template> <output>: fills themes/templates/<template> into ~/.config/mercury/theme/<output>.
 render() {
@@ -212,6 +224,21 @@ render() {
   content=$(<"$tpl")
   for key in "${!V[@]}"; do
     content=${content//"{{ $key }}"/${V[$key]}}
+  done
+  local token fn from to pct value
+  while [[ $content =~ $MIX_RE ]]; do
+    token=${BASH_REMATCH[0]} fn=${BASH_REMATCH[1]} from=${BASH_REMATCH[2]} to=${BASH_REMATCH[3]} pct=${BASH_REMATCH[4]}
+    if [[ -z ${C[$from]:-} || -z ${C[$to]:-} ]] || ((10#$pct > 100)); then
+      echo "Template $1: '$token' names a colour theme '$name' does not have" >&2
+      exit 1
+    fi
+    mix "${C[$from]}" "${C[$to]}" $((10#$pct))
+    case $fn in
+      mix) value=$MIXED ;;
+      mix_strip) value=${MIXED#\#} ;;
+      mix_rgb) value=$(hex_rgb "$MIXED") ;;
+    esac
+    content=${content//"$token"/$value}
   done
   if [[ $content == *"{{"* ]]; then
     echo "Template $1 has a placeholder that theme '$name' does not fill" >&2
@@ -286,6 +313,37 @@ if command -v tmux >/dev/null 2>&1; then
     tmux source-file "$STATE/tmux.conf" >/dev/null 2>&1 || true
   fi
 fi
+
+# VS Code and its forks: the theme's own marketplace theme (vscode.json) or a generated one.
+if command -v code >/dev/null 2>&1 || command -v code-insiders >/dev/null 2>&1 ||
+  command -v codium >/dev/null 2>&1 || command -v cursor >/dev/null 2>&1; then
+  render vscode-theme.json.tpl vscode-theme.json
+  descriptor=-
+  [[ -f $theme_dir/vscode.json ]] && descriptor=$theme_dir/vscode.json
+  "$BIN_DIR/mercury-theme-set-vscode" "$descriptor" "$STATE/vscode-theme.json" || true
+fi
+# Chromium-family browsers: the background as the theme colour, through managed policy.
+render chromium.theme.tpl chromium.theme
+"$BIN_DIR/mercury-theme-set-browser" "${C[background]}" || true
+# Qt apps through qtengine, when it is installed.
+if compgen -G '/usr/lib/qt6/plugins/platformthemes/libqtengine*.so' >/dev/null; then
+  render qtengine.colors.tpl qtengine.colors
+  "$BIN_DIR/mercury-theme-set-qt" || true
+fi
+if command -v fcitx5 >/dev/null 2>&1; then
+  render fcitx5-theme.conf.tpl fcitx5-theme.conf
+  "$BIN_DIR/mercury-theme-set-fcitx5" || true
+fi
+if command -v gum >/dev/null 2>&1; then
+  render gum.sh.tpl gum.sh
+fi
+# RGB keyboards: the theme's keyboard.rgb, else its accent.
+if [[ -f $theme_dir/keyboard.rgb ]]; then
+  cp -f -- "$theme_dir/keyboard.rgb" "$STATE/keyboard.rgb"
+else
+  render keyboard.rgb.tpl keyboard.rgb
+fi
+"$BIN_DIR/mercury-theme-set-keyboard" || true
 
 # GNOME's colour scheme, which GTK 3 and 4 apps (Files, GNOME apps) and browsers follow. Needs the
 # session bus, so it is skipped from anywhere without one (an install, a chroot).

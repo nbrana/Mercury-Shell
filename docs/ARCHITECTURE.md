@@ -57,7 +57,13 @@ niri/                  niri config fragments.
 bin/                   mercury-* commands (bash, argv-safe).
 themes/                theme palettes.
 packages/              required.txt and optional.txt (official repo names only).
-docs/                  this file.
+pam/, etc/             system files install.sh copies into /etc (etc/ mirrors /etc).
+usr/                   files install.sh copies into /usr (systemd sleep hooks).
+libexec/               root helpers install.sh puts in /usr/local/libexec/mercury/ (pkexec).
+migrations/            one-time updates of user-owned files (bin/mercury-migrate).
+archinstall/           archinstall config, USB stick writer, post-install.sh.
+tools/                 development tools: mercury-measure, parity-check.sh + parity-skips.txt.
+docs/                  this file, and PARITY.md (the Omarchy parity tracker).
 ```
 
 The shell runs as a Quickshell config named `mercury`. `bin/mercury-install` links
@@ -67,6 +73,74 @@ Control it with:
 ```
 qs -c mercury ipc call <target> <fn> [args...]
 ```
+
+## Install
+
+Three layers, each installed the way its owner needs:
+
+| Layer | Examples | How | Updated by |
+| --- | --- | --- | --- |
+| Repo code | `shell/`, `bin/mercury-*`, `niri/mercury.kdl` | symlinks into the checkout | `git pull`, then `mercury-install` for new or removed commands |
+| User settings | `config.kdl`, `shell.json`, `~/.config/mercury/niri/*.kdl`, theme, dotfiles | written once, owned by the user | the user and the menus |
+| System files | `/etc/pam.d/mercury-lock`, `/etc/profile.d/mercury.sh`, `/etc/greetd/config.toml`, `etc/**`, `usr/**`, `libexec/*` | copied by `install.sh` with root | re-running `install.sh` |
+| User-owned files Mercury once wrote | a copied `~/.bashrc`, rendered theme files | `migrations/*.sh`, once each | `mercury-migrate` (from `mercury-install` and `mercury-update-run`) |
+
+- `install.sh` runs the root steps (packages, PAM, session PATH, services with printing,
+  mDNS and the ufw firewall, login screen, system files, hardware fixes) through sudo, then the user steps (dotfiles, `mercury-install`). `--system-only` runs the
+  root steps as root without sudo, which works inside a chroot. `--user-only` runs the rest.
+- `mercury-install` makes only links and first-time files. It is idempotent, removes dangling
+  `~/.local/bin/mercury-*` links, and replaces links that point at another checkout. Its last
+  step runs the pending migrations (a fresh account marks them done instead).
+- **System files (step 6).** Every file under `etc/` goes to the same path under `/etc`
+  (sudoers files checked with `visudo` and installed 0440), `usr/` to `/usr`, and `libexec/*`
+  to `/usr/local/libexec/mercury/`; anything replaced is kept as `<file>.mercury-bak-<time>`.
+  After a change it runs `daemon-reload`, `sysctl --system`, `udevadm control --reload` and
+  `systemd-tmpfiles`. The tuning (faster shutdown, journal caps, logind, sysctl, udev,
+  tmpfiles, faillock, sudo defaults, NetworkManager, PipeWire, sleep hooks) comes from
+  Omarchy; `docs/PARITY.md` (S2, S4) says what and why.
+- **Root helpers.** A root action the desktop starts without a terminal is a small script in
+  `libexec/` that checks its own arguments, run through `pkexec`.
+  `etc/polkit-1/rules.d/50-mercury.rules` lets the active local session run the listed ones
+  without a password (today `mercury-browser-policy`, the browsers' theme colour).
+- **Hardware (step 6b).** `bin/mercury-hardware-setup` reads the PCI bus, CPU, battery and
+  memory and applies the generic fixes (drivers, thermald/intel-lpmd, regulatory domain,
+  Wi-Fi quirks, zram on small machines). `--no-packages` writes only the configuration.
+- **Factory reset.** `post-install.sh` ends with a baseline root snapshot (userdata
+  `mercury=baseline`); `mercury-system-factory-reset` restores it through
+  `mercury-snapshot-restore`, keeping the account and `/home`.
+- **PATH.** niri binds, menu rows and widgets run `mercury-*` by name, so the session's PATH
+  must hold `~/.local/bin`. `niri-session` starts niri from a login shell and imports that
+  shell's environment into the systemd user manager, which overwrites
+  `~/.config/environment.d`. `/etc/profile.d/mercury.sh` puts `~/.local/bin` on PATH in that
+  login shell. `mercury-install` warns when the running niri lacks it.
+- **New machine.** `archinstall/make-usb.sh` puts the ISO, the archinstall config,
+  `archinstall/mercury-setup.sh`, a git bundle of the repo, the wallpapers' LFS objects and `archinstall/post-install.sh` on one
+  stick. archinstall's last custom command mounts the `MERCURY` partition inside the chroot
+  (arch-chroot shares `/dev`) and runs `post-install.sh`. That script clones the bundle into
+  the first account's `~/.local/share/mercury`, then runs `install.sh --system-only
+  --no-packages`, and `install.sh --user-only --dotfiles` as the user. A custom archiso is
+  not used: the stock ISO plus this partition does the same job without an ISO to rebuild
+  for each Arch release.
+- **Disk layout.** archinstall's config stores a finished layout (device path, byte sizes), not
+  a rule, so `user_configuration.json` has no disk. `mercury-setup.sh` runs on the live ISO,
+  asks for the disk, and writes the layout archinstall 4.5's `suggest_single_disk_layout`
+  makes for btrfs with default subvolumes and zstd (checked identical against that function).
+  archinstall 4.5 ignores `btrfs_options` from a config file (`is_default_root()` compares a
+  str name with `Path('@')`), so `post-install.sh` creates the snapper configs itself.
+- **Bootloader.** The config picks GRUB (UEFI and BIOS, no UKI). `post-install.sh` does the
+  GRUB half of archinstall's dropped Snapper setup (grub-btrfs, grub-btrfsd on
+  `/.snapshots`) and adds the `grub-btrfs-overlayfs` initramfs hook so read-only snapshots
+  boot. That hook only runs in the busybox initramfs, so archinstall's systemd-based HOOKS
+  are switched to their busybox forms (`udev`, `keymap consolefont`), as archinstall does
+  for encrypted installs; an `sd-encrypt` initramfs is left as it is.
+- **Restore.** The boot entries name the subvolume (`rootflags=subvol=@`), so `snapper
+  rollback`, which only changes the default subvolume, would not take effect. On this flat
+  layout `mercury-snapshot-restore` works on the btrfs top level instead: a writable snapshot
+  of the chosen one, with `/.snapshots` and any other nested subvolumes moved into it,
+  `subvolid=` dropped from its fstab and kernel modules it lacks for the kernels in `/boot`
+  (the FAT partition, which snapshots do not cover) copied in; then `@` becomes
+  `@.pre-restore-<time>` and the new subvolume becomes `@`. A failed step puts everything
+  back. Other layouts (the root is the default subvolume) still get `snapper rollback`.
 
 ## Conventions
 
@@ -115,7 +189,7 @@ change in a file you do not own, put the exact edit in your report, and the lead
 
 | Owner | Paths |
 | --- | --- |
-| lead | `shell.qml`, `defaults.json`, `Commons/`, `Ui/`, `Bar/Bar.qml`, `Bar/WidgetSlot.qml`, `Bar/panels/{PanelPopup,Slider,ItemRow}.qml`, `Services/{Niri,Media,Toggles,Updates}.qml`, `Services/qmldir`, `bin/mercury-install`, `bin/mercury-config`, `packages/`, `install.sh`, `archinstall/`, `docs/`, `README.md` |
+| lead | `shell.qml`, `defaults.json`, `Commons/`, `Ui/`, `Bar/Bar.qml`, `Bar/WidgetSlot.qml`, `Bar/panels/{PanelPopup,Slider,ItemRow}.qml`, `Services/{Niri,Media,Toggles,Updates}.qml`, `Services/qmldir`, `bin/mercury-install`, `bin/mercury-config`, `packages/`, `install.sh`, `archinstall/`, `etc/`, `docs/`, `README.md` |
 | A. bar-widgets | `Bar/*Widget.qml` (except Agents), `Bar/StatusButton.qml`, `Bar/Glyphs.js`, `Workspaces.qml`, `ActiveWindow.qml`, `MenuButton.qml`, `TrayWidget.qml`, new widgets (`MediaWidget`, `SystemUpdateWidget`, `KeyboardLayoutWidget`, `SpacerWidget`, `CommandWidget`, ...) and their panels (`Bar/panels/{Calendar,Media,Tray,Indicators}*`), drag-rearrange |
 | B. panels-system | `Bar/panels/{Audio,Microphone,Bluetooth,Power,Display,Monitor,Camera,Mv7plus}*`, `Bar/{DisplayWidget,CameraWidget,Mv7plusWidget}.qml`, `Services/{Audio,Bluetooth,Power,Battery,Sysmon}.qml`, `bin/mercury-power-*`, `bin/mercury-audio-*` |
 | C. panels-net | `Bar/panels/{Network,Tailscale,Weather,Elsewhen,Dropbox,WifiQr,Speedtest}*`, `Bar/{ElsewhenWidget,DropboxWidget}.qml`, `Services/{Network,Tailscale,Weather}.qml`, `bin/mercury-network-*`, `bin/mercury-disk-speedtest` |
@@ -340,6 +414,12 @@ Wraps `mercury-update-check --count`. It checks at start, every 6 h, and when
 `activate`, `invokeAction`, `dismiss` and `markRead`, each by key. The bar indicators read
 `dnd`.
 
+### SessionProbes (lead)
+- Session indicators that need a command to find out: `remoteServers`, `externalRecorder`,
+  `sudoOn`, `loginOn`. Probes run only while something watches them: `watch(ids)` and
+  `unwatch(ids)` count references (the indicators widget calls them), `probe(id)`,
+  `probeAll()`, `stopExternalRecorder()`. A flag change (Toggles) probes again at once.
+
 ### NightLight, StayAwake (E); Recording (F)
 - NightLight: `active`, `toggle()`, `setActive(v)`.
 - StayAwake: `active`, `toggle()`, `setActive(v)`.
@@ -422,6 +502,13 @@ Every file starts with a comment that documents its API. The main pieces:
   - **Motion:** `reduceMotion` and `duration(ms)`.
 - `Card` and `Icon` are the older primitives.
 
+### Time and images
+- `WallClock`: a clock with `date`, ticking on the minute (or `step` ms) boundary with a
+  Timer instead of a per-second SystemClock; `resync()`. `WallClockSync` (singleton): its
+  `resync()` re-arms every WallClock, called by `Overlays/Sleep.qml` after resume.
+- `PreviewHold`: `held` turns true once `active` has stayed true briefly and stays true a
+  while after, so a picker's previews load once instead of on every open.
+
 ## IPC targets
 
 Each module creates its own `IpcHandler`. Call one with
@@ -455,7 +542,7 @@ only these. The live smoke test (`ipc-smoke.sh`) calls the safe subset.
 | `emoji` | `Overlays/Emoji.qml` | `toggle` |
 | `reminders` | `Overlays/Reminders.qml` | `toggle`, `pending` (pending reminders as one notification), `clear` |
 | `fingerprint` | `Overlays/Fingerprint.qml` | `open`, `close`, `demo`, `demoFail` (full-screen setup panel; root runs `/usr/local/libexec/mercury/mercury-fingerprint-enroll`, installed by `mercury-security-fingerprint setup`) |
-| `cover` | `Overlays/Cover.qml` | `capture`, `release` (theme-switch still, called by `mercury-theme-set`), `startup` (replays the once-per-login startup cover) |
+| `cover` | `Overlays/Cover.qml` | `capture`, `release` (theme-switch still, called by `mercury-theme-set`; also lifts the shutdown cover), `shutdown` (theme background fading in, called by `mercury-system` before logout, reboot and power-off), `ready` ("true" once the wallpaper is up; `mercury-update-restart` waits on it), `startup` (replays the once-per-login startup cover). The shell-restart still is a separate instance, `shell/restart-cover.qml`. |
 | `imagepicker` | `Overlays/ImagePicker.qml` | `open <dir> <resultFile>`, `openList <listFile> <resultFile>`, `backgrounds`, `themes`, `close` |
 | `background` | `Overlays/Background.qml` | `set <path>`, `setInstant <path>`, `transition <from> <to>`, `next`, `switcher`, `themes`, `current`, `refresh` |
 | `capture` | `Overlays/Capture.qml` | `screenshot <screen\|window\|region>`, `record`, `openMenu` |
@@ -488,8 +575,10 @@ handler before it goes into a bind or a menu row.
 - **Dock minimise:** `workspace "minimized"` is a named workspace declared in
   `niri/mercury.kdl`. The dock moves minimised windows there. A live `~/.config/niri/config.kdl`
   copy needs `mercury-install` to be rerun to pick it up.
-- **Menu keys:** `Super+K` opens `learn.keybindings`. `Super+Escape` opens `power`, until F
-  renames that menu to `system`; F then updates the bind through G.
+- **Menu keys (Omarchy's layout):** `Super+Space` opens the Mercury menu, `Super+Alt+Space`
+  the app grid, `Super+Shift+Alt+Space` the app list. `Super+K` opens `learn.keybindings`.
+  `Super+I` / `Super+Shift+I` run `mercury-input-cycle` (fcitx5 groups when it runs, else the
+  keyboard layout).
 
 ## Dependencies
 
@@ -508,6 +597,12 @@ Helix and Obsidian update at once; foot and Alacritty on the next window.
 It also sets GNOME's colour scheme (dark or light, from the theme's `mode` or its background),
 which GTK apps and browsers follow. Each app's own config includes its generated file:
 `dotfiles/config/ghostty/config` does it with `config-file = ?~/.config/mercury/theme/ghostty.conf`.
+Through their own setters it also themes VS Code and its forks (`mercury-theme-set-vscode`: the
+theme's marketplace theme from its `vscode.json`, or a generated local extension), the
+Chromium-family browsers (`mercury-theme-set-browser`, managed policy through the root helper),
+Qt apps (qtengine, when installed), fcitx5's candidate window, gum (`gum.sh`, sourced by the
+bashrc) and RGB keyboards (asusctl, qmk_hid, Razer). Templates may use `_strip`, `_rgb`,
+`theme_type` and Omarchy's `{{ mix A B N% }}` (`mix_strip`, `mix_rgb`) forms.
 To theme another app, add a template and a `render` call.
 
 Commands the shell or `bin/` calls, with the package that provides each:
@@ -555,6 +650,11 @@ For other files:
   for a new fragment.
 - **Plain JS logic:** run it under `QT_FORCE_STDERR_LOGGING=1 QT_QPA_PLATFORM=offscreen
   /usr/lib/qt6/bin/qml test.qml`, with stub Commons. Never under `qs`.
+- **Footprint:** `tools/mercury-measure [SECONDS] [--json]` (read-only): the shell's memory,
+  threads, file descriptors, children, CPU, and system-wide process starts over SECONDS.
+- **Omarchy parity:** `tools/parity-check.sh --omarchy <checkout>` lists what Omarchy has and
+  Mercury does not, minus the decided differences in `tools/parity-skips.txt`. Record new
+  decisions there, with a reason, and the work in `docs/PARITY.md`.
 
 ## Reference
 

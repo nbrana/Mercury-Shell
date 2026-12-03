@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# mercury-theme-set-vscode: theme VS Code, VS Code Insiders, VSCodium and Cursor from the
+# Mercury theme, as Omarchy does. A theme with a vscode.json ({"name": "<colour theme
+# label>", "extension": "<publisher.id>"}) gets that marketplace theme, installed once
+# through the editor's CLI. Any other theme gets a generated colour theme
+# (~/.config/mercury/theme/vscode-theme.json, from themes/templates/vscode-theme.json.tpl),
+# packaged as a local extension "local.mercury-theme" so the editor can find it. Either way
+# workbench.colorTheme in the editor's settings.json is set; settings.json is JSONC, so it
+# is edited in place with sed rather than rewritten.
+# Usage: mercury-theme-set-vscode [--dry-run] <descriptor|-> <generated-theme.json>
+#   (mercury-theme-set calls it; "-" when the theme has no vscode.json)
+# Exit: 0 done (or no editor installed), 2 usage.
+set -euo pipefail
+
+EXT_NAME="mercury-theme"
+EXT_ID="local.$EXT_NAME"
+
+usage() {
+  echo "Usage: mercury-theme-set-vscode [--dry-run] <descriptor|-> <generated-theme.json>" >&2
+  exit 2
+}
+
+dry_run=0
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    *) args+=("$arg") ;;
+  esac
+done
+((${#args[@]} == 2)) || usage
+descriptor=${args[0]}
+generated=${args[1]}
+[[ $descriptor == - || -f $descriptor ]] || usage
+command -v jq >/dev/null 2>&1 || exit 0
+
+# Registers the generated extension in the editor's extensions.json (and takes it off
+# .obsolete), so the editor loads it without --install-extension.
+register_extension() {
+  local ext_dir=$1 version=$2 ext_base list obsolete tmp
+  ext_base=$(dirname -- "$ext_dir")
+  list=$ext_base/extensions.json
+  obsolete=$ext_base/.obsolete
+  if [[ -f $obsolete ]]; then
+    tmp=$(mktemp)
+    if jq --arg key "$EXT_ID-$version" 'del(.[$key])' "$obsolete" >"$tmp"; then
+      mv -- "$tmp" "$obsolete"
+      [[ $(jq 'length' "$obsolete") != 0 ]] || rm -f -- "$obsolete"
+    else
+      rm -f -- "$tmp"
+    fi
+  fi
+  [[ -f $list ]] || printf '[]\n' >"$list"
+  tmp=$(mktemp)
+  if jq --arg id "$EXT_ID" --arg version "$version" --arg path "$ext_dir" --arg rel "${ext_dir##*/}" '
+      map(select((.identifier.id // "" | ascii_downcase) != $id))
+      + [{identifier: {id: $id}, version: $version,
+          location: {"$mid": 1, path: $path, scheme: "file"}, relativeLocation: $rel}]
+    ' "$list" >"$tmp"; then
+    mv -- "$tmp" "$list"
+  else
+    rm -f -- "$tmp"
+  fi
+}
+
+install_generated() {
+  local ext_dir=$1 ui_theme version
+  if [[ $(jq -r '.type // "dark"' "$generated") == light ]]; then ui_theme=vs; else ui_theme=vs-dark; fi
+  # The editor caches loaded colour themes until the providing extension's version
+  # changes, so the version follows the palette.
+  version="1.0.$(cksum <"$generated" | cut -d' ' -f1)"
+  mkdir -p -- "$ext_dir/themes"
+  # A real file, rewritten in place, so the editor's watcher sees the change.
+  cat -- "$generated" >"$ext_dir/themes/mercury-color-theme.json"
+  cat >"$ext_dir/package.json" <<JSON
+{
+  "name": "$EXT_NAME",
+  "displayName": "Mercury",
+  "description": "Mercury colour theme",
+  "publisher": "local",
+  "version": "$version",
+  "engines": { "vscode": "^1.70.0" },
+  "categories": ["Themes"],
+  "contributes": {
+    "themes": [{
+      "label": "Mercury",
+      "uiTheme": "$ui_theme",
+      "path": "./themes/mercury-color-theme.json",
+      "_watch": true
+    }]
+  }
+}
+JSON
+  register_extension "$ext_dir" "$version"
+}
+
+# Reads the editor's extension registry instead of starting Electron for --list-extensions.
+extension_installed() {
+  local editor=$1 ext_base=$2 id=${3,,} list=$2/extensions.json obsolete=$2/.obsolete rel
+  if [[ ! -f $list ]]; then
+    "$editor" --list-extensions 2>/dev/null | grep -Fixq -- "$id"
+    return
+  fi
+  while IFS= read -r rel; do
+    [[ -n $rel && -d $ext_base/$rel ]] && return 0
+  done < <(jq -r --arg id "$id" --slurpfile gone <(cat -- "$obsolete" 2>/dev/null || printf '{}') '
+      ($gone[0] // {}) as $g
+      | .[]
+      | select((.identifier.id // "" | ascii_downcase) == $id)
+      | .relativeLocation // ((.location.path // "" | split("/") | last) // "")
+      | select(($g[.] // false) | not)' "$list" 2>/dev/null)
+  return 1
+}
+
+set_theme() {
+  local editor=$1 settings=$2 ext_base=$3 label="" extension
+  command -v "$editor" >/dev/null 2>&1 || return 0
+
+  if [[ $descriptor != - ]]; then
+    label=$(jq -r '.name // empty' "$descriptor")
+    extension=$(jq -r '.extension // empty' "$descriptor")
+    # Both come from the theme: a label that cannot sit in a JSON string is dropped, and only
+    # a plain publisher.name id is installed.
+    [[ $label =~ ^[^[:cntrl:]\"\\]+$ ]] || label=""
+    if [[ $extension =~ ^[A-Za-z0-9._-]+$ ]] && ! extension_installed "$editor" "$ext_base" "$extension"; then
+      if ((dry_run)); then
+        echo "would run: $editor --install-extension $extension"
+      else
+        "$editor" --install-extension "$extension" >/dev/null 2>&1 || true
+      fi
+    fi
+  elif [[ -f $generated ]]; then
+    if ((dry_run)); then
+      echo "would install the generated theme into $ext_base/$EXT_NAME"
+    else
+      install_generated "$ext_base/$EXT_NAME"
+    fi
+    label=Mercury
+  fi
+
+  if ((dry_run)); then
+    echo "would set workbench.colorTheme to '$label' in $settings"
+    return 0
+  fi
+  if [[ -n $label ]]; then
+    mkdir -p -- "$(dirname -- "$settings")"
+    [[ -f $settings ]] || printf '{\n}\n' >"$settings"
+    local escaped=${label//&/\\&}
+    escaped=${escaped//|/\\|}
+    if ! grep -q '"workbench.colorTheme"' "$settings"; then
+      sed -i --follow-symlinks -E '0,/\{/{s/\{/{\n  "workbench.colorTheme": "",/}' "$settings"
+    fi
+    sed -i --follow-symlinks -E "s|(\"workbench.colorTheme\"[[:space:]]*:[[:space:]]*\")[^\"]*(\")|\1$escaped\2|" "$settings"
+  fi
+}
+
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+set_theme code "$config/Code/User/settings.json" "$HOME/.vscode/extensions"
+set_theme code-insiders "$config/Code - Insiders/User/settings.json" "$HOME/.vscode-insiders/extensions"
+set_theme codium "$config/VSCodium/User/settings.json" "$HOME/.vscode-oss/extensions"
+set_theme cursor "$config/Cursor/User/settings.json" "$HOME/.cursor/extensions"

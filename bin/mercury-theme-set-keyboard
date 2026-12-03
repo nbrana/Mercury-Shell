@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# mercury-theme-set-keyboard: colour an RGB keyboard from the theme, as Omarchy does, for
+# ASUS ROG (asusctl), the Framework 16 (qmk_hid) and Razer (openrazer's razerkbd sysfs).
+# The colour is the theme's keyboard.rgb when it has one, else its accent
+# (~/.config/mercury/theme/keyboard.rgb, rendered by mercury-theme-set). Hardware without
+# the tool is skipped.
+# Usage: mercury-theme-set-keyboard [--dry-run] [#rrggbb]
+set -euo pipefail
+
+dry_run=0
+hex=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    *) [[ -z $hex ]] || { echo "Usage: mercury-theme-set-keyboard [--dry-run] [#rrggbb]" >&2; exit 2; }; hex=$arg ;;
+  esac
+done
+if [[ -z $hex ]]; then
+  file=$HOME/.config/mercury/theme/keyboard.rgb
+  [[ -r $file ]] || exit 0
+  IFS= read -r hex <"$file" || true
+fi
+hex=${hex#\#}
+[[ $hex =~ ^[0-9A-Fa-f]{6}$ ]] || exit 0
+
+run() {
+  if ((dry_run)); then
+    printf 'would run:'; printf ' %q' "$@"; printf '\n'
+  else
+    "$@" >/dev/null 2>&1 || true
+  fi
+}
+
+# QMK's hue and saturation (0-255) for an RGB colour.
+qmk_hue_sat() {
+  awk -v r=$((16#${1:0:2})) -v g=$((16#${1:2:2})) -v b=$((16#${1:4:2})) 'BEGIN {
+    r /= 255; g /= 255; b /= 255
+    maxc = r; if (g > maxc) maxc = g; if (b > maxc) maxc = b
+    minc = r; if (g < minc) minc = g; if (b < minc) minc = b
+    if (maxc == minc) { print 0, 0; exit }
+    s = (maxc - minc) / maxc
+    rc = (maxc - r) / (maxc - minc); gc = (maxc - g) / (maxc - minc); bc = (maxc - b) / (maxc - minc)
+    if (r == maxc) h = bc - gc; else if (g == maxc) h = 2.0 + rc - bc; else h = 4.0 + gc - rc
+    h = h / 6.0; h -= int(h); if (h < 0) h += 1.0
+    print int(h * 255), int(s * 255)
+  }'
+}
+
+if command -v asusctl >/dev/null 2>&1; then
+  run asusctl aura effect static -c "$hex"
+fi
+
+if command -v qmk_hid >/dev/null 2>&1; then
+  read -r h s <<<"$(qmk_hue_sat "$hex")"
+  run qmk_hid via --rgb-effect 1
+  run qmk_hid via --rgb-hue "$h"
+  run qmk_hid via --rgb-saturation "$s"
+  run qmk_hid via --rgb-brightness 100
+  run qmk_hid via --save
+fi
+
+for effect in /sys/bus/hid/drivers/razerkbd/*/matrix_effect_static; do
+  [[ -w $effect ]] || continue
+  if ((dry_run)); then
+    echo "would write $hex to $effect"
+  else
+    printf "\\x${hex:0:2}\\x${hex:2:2}\\x${hex:4:2}" >"$effect"
+  fi
+done

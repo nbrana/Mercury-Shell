@@ -41,7 +41,7 @@ else
 fi
 echo "  3. Firmware check: mercury-update-firmware check (only when fwupdmgr is installed)"
 echo "  4. Check whether a reboot is needed (kernel replaced)"
-echo "  5. Restart the shell: qs kill -c mercury; qs -c mercury"
+echo "  5. Bring Mercury's migrations up to date (mercury-migrate), then restart the shell"
 
 if (( dry_run )); then
   echo "Dry run: nothing changed."
@@ -84,11 +84,13 @@ if [[ ! -d /usr/lib/modules/$(uname -r) ]]; then
   echo "A new kernel was installed. Reboot to use it: systemctl reboot"
 fi
 
+# Files Mercury does not own, brought up to date for this version (bin/mercury-migrate).
+mercury-migrate || echo "A migration failed. Run mercury-migrate again later." >&2
+
 if command -v qs >/dev/null 2>&1; then
-  # Updates replace the shell's QML, so a stale process could keep old code. Restart it detached,
-  # so it outlives this terminal. A missing instance is fine.
-  qs kill -c mercury >/dev/null 2>&1 || true
-  setsid -f qs -c mercury >/dev/null 2>&1 </dev/null || echo "Could not restart the shell: run qs -c mercury" >&2
+  # Updates replace the shell's QML, so a stale process could keep old code. Restart it under
+  # the restart cover, detached, so it outlives this terminal. A missing instance is fine.
+  mercury-update-restart shell || echo "Could not restart the shell: run qs -c mercury" >&2
 fi
 
 echo "Update finished."

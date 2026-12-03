@@ -235,20 +235,58 @@ Item {
     return false
   }
 
+  // The backlight brightnessctl picked the first time, and its maximum. Once known, a key
+  // press reads the level from sysfs here and runs one brightnessctl (the write) instead of
+  // two, as Omarchy's in-shell brightness keys do.
+  property string backlightDevice: ""
+  property int backlightMax: 0
+
+  FileView {
+    id: backlightLevel
+    path: root.backlightDevice !== "" ? "/sys/class/backlight/" + root.backlightDevice + "/brightness" : ""
+    blockLoading: true
+    printErrors: false
+  }
+
+  function cachedBacklightPercent() {
+    if (root.backlightDevice === "" || root.backlightMax <= 0) return -1
+    backlightLevel.reload()
+    const raw = parseInt(String(backlightLevel.text() || "").trim(), 10)
+    if (isNaN(raw)) return -1
+    return Math.round(raw * 100 / root.backlightMax)
+  }
+
+  function setBacklight(device, target) {
+    Util.capture(["brightnessctl", "-m", "-d", device, "set", target + "%"], function(setOutput, code) {
+      var after = root.parseMachine(setOutput)
+      if (code !== 0) {
+        // The device went away (or changed): find it again next time.
+        root.backlightDevice = ""
+        root.backlightMax = 0
+      }
+      root.showProgress("brightness", after ? after.percent : target)
+    })
+  }
+
   function changeBrightness(action) {
     if (root.stepBrightness(50, action) < 0) return "invalid"
     if (root.needBrightnessctl()) return "ok"
+    const cached = root.cachedBacklightPercent()
+    if (cached >= 0) {
+      root.setBacklight(root.backlightDevice, root.stepBrightness(cached, action))
+      return "ok"
+    }
     Util.capture(["brightnessctl", "-m", "--class=backlight"], function(output, code) {
       var state = root.parseMachine(output)
       if (code !== 0 || !state) {
         root.showMessage("display", "No backlight on this display")
         return
       }
-      var target = root.stepBrightness(state.percent, action)
-      Util.capture(["brightnessctl", "-m", "-d", state.device, "set", target + "%"], function(setOutput) {
-        var after = root.parseMachine(setOutput)
-        root.showProgress("brightness", after ? after.percent : target)
-      })
+      if (/^[A-Za-z0-9_.:-]+$/.test(state.device) && state.max > 0) {
+        root.backlightDevice = state.device
+        root.backlightMax = state.max
+      }
+      root.setBacklight(state.device, root.stepBrightness(state.percent, action))
     })
     return "ok"
   }

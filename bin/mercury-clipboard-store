@@ -25,12 +25,14 @@ state_dir="${XDG_RUNTIME_DIR:-/tmp/mercury-$UID}/mercury"
 last_file="$state_dir/clipboard-last"
 
 remember() {
-  mkdir -p -m 700 -- "$state_dir"
+  [[ -d $state_dir ]] || mkdir -p -m 700 -- "$state_dir"
   printf '%s\n' "$1" >"$last_file"
 }
 
 last_state() {
-  head -n 1 -- "$last_file" 2>/dev/null || true
+  local line=""
+  [[ -r $last_file ]] && IFS= read -r line <"$last_file"
+  printf '%s\n' "$line"
 }
 
 # True when wl-paste finds nothing offered at all.
@@ -44,7 +46,12 @@ clipboard_empty() {
 is_sensitive() {
   local types
   types=$(timeout 2s wl-paste --list-types 2>/dev/null || true)
-  grep -qix -e 'x-kde-passwordManagerHint' -e 'application/x-kde-passwordManagerHint' <<<"$types"
+  # In the shell, not grep: this runs on every copy.
+  local line
+  while IFS= read -r line; do
+    [[ ${line,,} == x-kde-passwordmanagerhint || ${line,,} == application/x-kde-passwordmanagerhint ]] && return 0
+  done <<<"$types"
+  return 1
 }
 
 persist() {

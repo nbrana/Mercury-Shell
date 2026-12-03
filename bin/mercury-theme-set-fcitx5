@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# mercury-theme-set-fcitx5: keep fcitx5's candidate window in the Mercury theme, as Omarchy
+# does. Copies ~/.config/mercury/theme/fcitx5-theme.conf (rendered by mercury-theme-set) to
+# ~/.local/share/fcitx5/themes/mercury/theme.conf with fcitx5's stock glyphs beside it, and
+# asks a running fcitx5 to reload (never starts it). --activate also selects the theme in
+# classicui.conf, unless the user chose a non-stock theme of their own; without it, nothing
+# happens until the theme has been activated once (mercury-setup-input-method does that).
+# Usage: mercury-theme-set-fcitx5 [--activate]
+set -euo pipefail
+
+SOURCE=$HOME/.config/mercury/theme/fcitx5-theme.conf
+THEME_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/fcitx5/themes/mercury
+CLASSICUI=${XDG_CONFIG_HOME:-$HOME/.config}/fcitx5/conf/classicui.conf
+STOCK=/usr/share/fcitx5/themes/default
+
+case "${1:-}" in
+  "") activate=0 ;;
+  --activate) activate=1 ;;
+  *) echo "Usage: mercury-theme-set-fcitx5 [--activate]" >&2; exit 2 ;;
+esac
+
+select_theme() {
+  local conf original updated key value
+  conf=$(realpath -m -- "$CLASSICUI")
+  original=""
+  [[ -f $conf ]] && original=$(<"$conf")
+  updated=$original
+  for key in Theme DarkTheme; do
+    value=$(sed -n "s/^$key=//p" <<<"$updated" | tail -n 1)
+    if [[ -z $value ]]; then
+      updated+="${updated:+$'\n'}$key=mercury"
+    elif [[ $value == default || $value == default-dark ]]; then
+      updated=$(sed "s/^$key=.*/$key=mercury/" <<<"$updated")
+    fi
+  done
+  if [[ $updated != "$original" ]]; then
+    mkdir -p -- "${conf%/*}"
+    printf '%s\n' "$updated" >"$conf.mercury-tmp"
+    mv -- "$conf.mercury-tmp" "$conf"
+  fi
+}
+
+((activate)) || [[ -d $THEME_DIR ]] || exit 0
+
+mkdir -p -- "$THEME_DIR"
+if [[ -f $SOURCE ]]; then
+  tmp=$(mktemp -- "$THEME_DIR/theme.conf.XXXXXX")
+  cp -- "$SOURCE" "$tmp"
+  mv -- "$tmp" "$THEME_DIR/theme.conf"
+fi
+# Image= entries resolve inside the theme's directory; the stock glyphs are neutral grey.
+for glyph in "$STOCK"/*.svg; do
+  [[ -e $glyph ]] && ln -sfn -- "$glyph" "$THEME_DIR/${glyph##*/}"
+done
+
+((activate)) && select_theme
+
+busctl --user --auto-start=no call org.fcitx.Fcitx5 /controller org.fcitx.Fcitx.Controller1 \
+  ReloadAddonConfig s classicui >/dev/null 2>&1 || true

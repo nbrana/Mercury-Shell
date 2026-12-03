@@ -1,0 +1,10 @@
+// Mercury Shell: root helpers the desktop runs without a password prompt, for the user
+// at the machine (an active, local session) only. Installed by install.sh.
+//   mercury-browser-policy  writes the browser theme colour policy (one hex colour)
+polkit.addRule(function (action, subject) {
+  if (action.id == "org.freedesktop.policykit.exec" &&
+      action.lookup("program") == "/usr/local/libexec/mercury/mercury-browser-policy" &&
+      subject.local && subject.active) {
+    return polkit.Result.YES;
+  }
+});

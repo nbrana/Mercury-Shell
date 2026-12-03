@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# mercury-theme-set-browser: colour Chromium, Chrome, Edge and Brave from the theme, as
+# Omarchy does: the theme's background becomes the browser's theme colour through managed
+# policy (BrowserThemeColor; BrowserColorScheme "device" follows GNOME's dark or light).
+# Policy files are root's, so the write goes through the root helper
+# /usr/local/libexec/mercury/mercury-browser-policy (pkexec; no prompt for the user at the
+# machine, see install.sh). Without that helper, or with nothing to change, it does
+# nothing. Running browsers are told to re-read their policy.
+# Usage: mercury-theme-set-browser [--dry-run] <#rrggbb>   (mercury-theme-set calls it)
+# Exit: 0 done or nothing to do, 1 the write failed, 2 usage.
+set -euo pipefail
+
+HELPER=/usr/local/libexec/mercury/mercury-browser-policy
+POLICY_DIRS=(
+  /etc/chromium/policies/managed
+  /etc/opt/chrome/policies/managed
+  /etc/opt/edge/policies/managed
+  /etc/brave/policies/managed
+)
+
+usage() {
+  echo "Usage: mercury-theme-set-browser [--dry-run] <#rrggbb>" >&2
+  exit 2
+}
+
+dry_run=0
+color=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    *) [[ -z $color ]] || usage; color=$arg ;;
+  esac
+done
+color=${color#\#}
+color=${color,,}
+[[ $color =~ ^[0-9a-f]{6}$ ]] || usage
+
+expected='{"BrowserThemeColor": "#'$color'", "BrowserColorScheme": "device"}'
+needed=0
+for dir in "${POLICY_DIRS[@]}"; do
+  [[ -d $dir && ! -L $dir ]] || continue
+  if [[ ! -f $dir/color.json || $(<"$dir/color.json") != "$expected" ]]; then
+    needed=1
+  fi
+done
+((needed)) || exit 0
+
+if [[ ! -x $HELPER ]] || ! command -v pkexec >/dev/null 2>&1; then
+  ((dry_run)) && echo "no browser policy helper: run install.sh to add it"
+  exit 0
+fi
+
+if ((dry_run)); then
+  echo "would run: pkexec $HELPER $color"
+  exit 0
+fi
+
+failed=0
+pkexec "$HELPER" "$color" </dev/null >/dev/null 2>&1 || failed=1
+
+# Running browsers re-read policy on request (one process table read for all of them).
+running=$(ps -eo comm=)
+for pair in chromium:chromium chrome:google-chrome-stable msedge:microsoft-edge-stable brave:brave; do
+  name=${pair%%:*} cmd=${pair#*:}
+  if grep -qx -- "$name" <<<"$running" && command -v "$cmd" >/dev/null 2>&1; then
+    "$cmd" --refresh-platform-policy --no-startup-window >/dev/null 2>&1 &
+  fi
+done
+wait || true
+exit "$failed"

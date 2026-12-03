@@ -115,8 +115,11 @@ Item {
   // A hidden widget takes no room because its own implicit size is 0 (ActiveWindow with an
   // empty title, for one). The slot itself always stays visible: a binding on the widget's
   // visible property does not re-evaluate when that property changes.
-  implicitWidth: slot.vertical ? slot.thickness : (loader.item ? loader.implicitWidth : 0)
-  implicitHeight: slot.vertical ? (loader.item ? loader.implicitHeight : 0) : slot.thickness
+  // The size is read from the widget, not the Loader: the Loader is centred in this slot, so
+  // a new slot size moves it, and a moved Loader re-sends its implicit size while this binding
+  // is still being evaluated ("Binding loop detected for property implicitWidth" at load).
+  implicitWidth: slot.vertical ? slot.thickness : (loader.item ? loader.item.implicitWidth : 0)
+  implicitHeight: slot.vertical ? (loader.item ? loader.item.implicitHeight : 0) : slot.thickness
   width: implicitWidth
   height: implicitHeight
 

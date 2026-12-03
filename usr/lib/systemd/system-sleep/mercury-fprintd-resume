@@ -1,0 +1,11 @@
+#!/bin/bash
+# Mercury (install.sh step 6 installs it to /usr/lib/systemd/system-sleep/, the only place
+# systemd-sleep runs hooks from), from Omarchy's default/systemd/system-sleep/fprintd-resume.
+
+# Suspend can wedge fprintd's claim; restart it after resume to clear it.
+# Upstream: https://gitlab.freedesktop.org/libfprint/fprintd/-/issues/173
+
+if [[ $1 == "post" ]]; then
+  # user.slice stays frozen until this hook returns; enqueue rather than wait.
+  systemctl --no-block try-restart fprintd.service 2>/dev/null || true
+fi

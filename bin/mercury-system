@@ -81,6 +81,25 @@ close_windows() {
   done
 }
 
+# The shutdown cover: the theme background fades in over the desktop, then the session ends.
+# If the action fails (refused or inhibited), the cover lifts again.
+end_session() {
+  if ((dry_run)); then
+    echo "would fade in the shutdown cover (qs ipc cover shutdown)"
+    run "$@"
+    return
+  fi
+  local covered=0
+  if timeout 1 qs -c mercury ipc call cover shutdown >/dev/null 2>&1; then
+    covered=1
+    sleep 0.4
+  fi
+  if ! "$@"; then
+    ((covered)) && timeout 1 qs -c mercury ipc call cover release >/dev/null 2>&1
+    return 1
+  fi
+}
+
 about() {
   local logo="$HOME/.config/mercury/branding/about.txt"
   local cmd=(fastfetch)
@@ -98,21 +117,21 @@ case $1 in
   lock) ipc lock lock ;;
   logout)
     close_windows
-    run niri msg action quit -s
+    end_session niri msg action quit -s
     ;;
   suspend) run systemctl suspend ;;
   hibernate) run systemctl hibernate ;;
   reboot)
     close_windows
-    run systemctl reboot
+    end_session systemctl reboot
     ;;
   firmware)
     close_windows
-    run systemctl reboot --firmware-setup
+    end_session systemctl reboot --firmware-setup
     ;;
   shutdown)
     close_windows
-    run systemctl poweroff
+    end_session systemctl poweroff
     ;;
   can-suspend) logind_can CanSuspend && ! sleep_overridden ;;
   can-hibernate) hibernate_possible && ! sleep_overridden ;;

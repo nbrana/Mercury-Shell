@@ -20,14 +20,20 @@ import qs.Ui
 //            wallpaper change underneath, then faded out: the switch cross-fades instead of
 //            snapping. bin/mercury-theme-set calls `capture` first and `release` last.
 //            Gives up after 4 s.
-// IPC target `cover`: capture, release, startup (play the startup cover again, for testing).
+//   shutdown The theme background fading in over the desktop before a logout, reboot or
+//            power-off (bin/mercury-system calls `shutdown` once the windows are closed),
+//            so the session ends on a calm screen instead of a half-torn-down desktop.
+//            Lifts again after 15 s, or on `release`, when the power-off did not happen.
+// The restart cover for shell restarts is a separate instance: shell/restart-cover.qml.
+// IPC target `cover`: capture, release, shutdown, ready ("true" once the wallpaper is up,
+// for bin/mercury-update-restart), startup (play the startup cover again, for testing).
 Scope {
   id: root
 
   // Set by shell.qml: the wallpaper is on screen.
   property bool ready: false
 
-  // "" | "startup" | "theme"
+  // "" | "startup" | "theme" | "shutdown"
   property string kind: ""
   // 1 while a cover is fully up, falling to 0 as it fades.
   property real level: 0
@@ -51,12 +57,13 @@ Scope {
     fade.stop()
     giveUp.stop()
     root.kind = kind
-    root.level = 1
+    root.level = kind === "shutdown" ? 0 : 1
     root.progress = 0
     root.minShown = false
     root.released = false
-    giveUp.interval = kind === "startup" ? 10000 : 4000
+    giveUp.interval = kind === "startup" ? 10000 : kind === "shutdown" ? 15000 : 4000
     giveUp.restart()
+    if (kind === "shutdown") fadeIn.restart()
     if (kind === "startup") {
       creep.restart()
       minTimer.restart()
@@ -65,6 +72,7 @@ Scope {
 
   function dismiss() {
     giveUp.stop()
+    fadeIn.stop()
     creep.stop()
     if (root.kind === "" || fade.running) return
     root.progress = 1
@@ -77,6 +85,14 @@ Scope {
   onStartupDoneChanged: if (startupDone) dismiss()
 
   Timer { id: giveUp; onTriggered: root.dismiss() }
+  NumberAnimation {
+    id: fadeIn
+    target: root
+    property: "level"
+    to: 1
+    duration: UiStyle.duration(360)
+    easing.type: Easing.OutCubic
+  }
   Timer { id: minTimer; interval: 700; onTriggered: root.minShown = true }
   // The bar creeps toward 90% so it reads as progress, then snaps full on dismiss.
   NumberAnimation {
@@ -121,11 +137,12 @@ Scope {
 
       Rectangle {
         anchors.fill: parent
-        visible: root.kind === "startup"
+        visible: root.kind === "startup" || root.kind === "shutdown"
         color: Theme.background
         opacity: root.level
 
         Rectangle {
+          visible: root.kind === "startup"
           anchors.horizontalCenter: parent.horizontalCenter
           anchors.verticalCenter: parent.verticalCenter
           width: UiStyle.space(220)
@@ -161,7 +178,12 @@ Scope {
 
     function release(): void {
       if (root.kind === "theme") settle.restart()
+      else if (root.kind === "shutdown") root.dismiss()
     }
+
+    function shutdown(): void { root.show("shutdown") }
+
+    function ready(): string { return root.ready ? "true" : "false" }
 
     function startup(): void { root.show("startup") }
   }

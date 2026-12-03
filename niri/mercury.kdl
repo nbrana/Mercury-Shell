@@ -29,7 +29,7 @@ input {
         dwt
         click-method "clickfinger"
         scroll-factor 0.4
-        // natural-scroll stays off, as in Omarchy.
+        natural-scroll // personal change: re-enabled from Omarchy's default
     }
 
     mouse {
@@ -52,6 +52,7 @@ spawn-at-startup "qs" "-c" "mercury"
 // Power: apply the remembered AC/battery profile, and hold the lid inhibitor if an external display is in use.
 spawn-at-startup "mercury-power-profile" "apply"
 spawn-at-startup "mercury-power-lid" "reconcile"
+spawn-at-startup "mercury-input-method-start"
 
 // Monitors (Omarchy monitors.lua). Every output starts at its preferred mode and is
 // placed automatically. Choices made with bin/mercury-monitor-set come from outputs.kdl.
@@ -101,6 +102,12 @@ include optional=true "~/.config/mercury/theme/niri.kdl"
 // Omarchy hides the pointer while typing (hide_on_key_press).
 cursor {
     hide-when-typing
+}
+
+// niri's "Important Hotkeys" pop-up lists niri's default binds, not Mercury's. Mercury's own
+// list is Super+K (the keybindings menu), so the pop-up stays off at login.
+hotkey-overlay {
+    skip-at-startup
 }
 
 // Window and workspace animations. Written by mercury-niri-animations (on or off).
@@ -156,8 +163,10 @@ window-rule {
 // Apps call mercury-default-app-* (system-apps owner).
 binds {
     // Launcher and menus
-    Super+Space hotkey-overlay-title="Launcher" { spawn "qs" "-c" "mercury" "ipc" "call" "launcher" "toggle"; }
-    Super+Alt+Space hotkey-overlay-title="App grid" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "grid"; }
+    // Omarchy's layout: Super+Space the menu, Super+Alt+Space the apps (the dock's app grid).
+    Super+Space hotkey-overlay-title="Mercury menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "toggle"; }
+    Super+Alt+Space hotkey-overlay-title="Apps" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "grid"; }
+    Super+Shift+Alt+Space hotkey-overlay-title="App launcher (list)" { spawn "qs" "-c" "mercury" "ipc" "call" "launcher" "toggle"; }
     Super+K hotkey-overlay-title="Keybindings" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "learn.keybindings"; }
     Super+Escape hotkey-overlay-title="System menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "system"; }
     Super+Ctrl+L hotkey-overlay-title="Lock screen" { spawn "qs" "-c" "mercury" "ipc" "call" "lock" "lock"; }
@@ -224,8 +233,8 @@ binds {
     Super+Tab hotkey-overlay-title="Next workspace" { focus-workspace-down; }
     Super+Shift+Tab hotkey-overlay-title="Previous workspace" { focus-workspace-up; }
     Super+Ctrl+Tab hotkey-overlay-title="Former workspace" { focus-workspace-previous; }
-    Super+I hotkey-overlay-title="Next keyboard layout" { switch-layout "next"; }
-    Super+Shift+I hotkey-overlay-title="Previous keyboard layout" { switch-layout "prev"; }
+    Super+I hotkey-overlay-title="Switch input language" { spawn "mercury-input-cycle" "next"; }
+    Super+Shift+I hotkey-overlay-title="Switch input language back" { spawn "mercury-input-cycle" "back"; }
 
     // Added for Omarchy parity (area G). Each line is documented by its title.
     Super+A hotkey-overlay-title="Select all" { spawn "mercury-keys-send" "select-all"; }
@@ -311,6 +320,18 @@ binds {
     Super+Alt+G hotkey-overlay-title="Move active window out of group" { expel-window-from-column; }
     Super+Alt+Left hotkey-overlay-title="Move window to group on left" { consume-or-expel-window-left; }
     Super+Alt+Right hotkey-overlay-title="Move window to group on right" { consume-or-expel-window-right; }
+    // Omarchy's group keys, for niri's tabbed columns: a column's windows are the group.
+    Super+Alt+Up hotkey-overlay-title="Move window to group on top" { consume-or-expel-window-left; }
+    Super+Alt+Down hotkey-overlay-title="Move window to group on bottom" { consume-or-expel-window-right; }
+    Super+Alt+Tab hotkey-overlay-title="Next window in group" { focus-window-down-or-top; }
+    Super+Alt+Shift+Tab hotkey-overlay-title="Previous window in group" { focus-window-up-or-bottom; }
+    Super+Ctrl+Right hotkey-overlay-title="Next window in group" { focus-window-down-or-top; }
+    Super+Ctrl+Left hotkey-overlay-title="Previous window in group" { focus-window-up-or-bottom; }
+    Super+Alt+WheelScrollDown cooldown-ms=150 hotkey-overlay-title="Next window in group" { focus-window-down-or-top; }
+    Super+Alt+WheelScrollUp cooldown-ms=150 hotkey-overlay-title="Previous window in group" { focus-window-up-or-bottom; }
+    Super+O hotkey-overlay-title="Pop window out (float)" { spawn "mercury-niri-window-pop"; }
+    XF86Display hotkey-overlay-title="Cycle column width" { switch-preset-column-width; }
+    Alt+Shift+Tab hotkey-overlay-title="Focus previous window" { focus-window-previous; }
     Super+L hotkey-overlay-title="Cycle column width" { switch-preset-column-width; }
     Super+Alt+L hotkey-overlay-title="Cycle window height" { switch-preset-window-height; }
     Super+Alt+Home hotkey-overlay-title="Save window width" { spawn "mercury-niri-window-width" "save"; }

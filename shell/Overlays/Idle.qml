@@ -267,7 +267,7 @@ Scope {
   }
 
   // org.freedesktop.ScreenSaver. The helper exits when this pipe closes, so it cannot
-  // outlive the shell. Exit 78 (no session bus) and 3 (python-gobject missing) are final.
+  // outlive the shell. Exit 78 (no session bus) and 3 (an older helper's python-gobject missing) are final.
   Process {
     id: inhibitService
     command: ["python3", Quickshell.shellDir + "/../bin/mercury-screensaver-inhibit"]
@@ -289,9 +289,8 @@ Scope {
     onTriggered: inhibitService.running = true
   }
 
-  SystemClock {
+  WallClock {
     id: clock
-    precision: SystemClock.Minutes
   }
 
   // The clock screensaver. It takes the keyboard so the key that wakes the machine does

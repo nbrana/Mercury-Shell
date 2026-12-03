@@ -1,12 +1,32 @@
 #!/usr/bin/env bash
-# Roll the root filesystem back to a snapper snapshot (snapper rollback), then offer a reboot so
-# the rolled-back system is the one that boots. /home and ~/.config are not part of the root
-# config, so they keep their current state. Native replacement for omarchy-snapshot restore.
+# Make a snapper snapshot of / the system that boots next, then offer a reboot. /home, /var/log
+# and the package cache are separate subvolumes, so they keep their current state. Native
+# replacement for omarchy-snapshot restore. Run it from the running system or from a snapshot
+# booted through GRUB's "Arch Linux snapshots" menu (then the number can be left out).
+#
+# How, by layout:
+#   flat "@" layout (archinstall, archinstall/mercury-setup.sh): / is the subvolume @ and the
+#     boot entries name it (rootflags=subvol=@), so `snapper rollback`, which changes the
+#     default subvolume, would not take effect. Instead, on the btrfs top level:
+#       1. @.restore-STAMP: a writable snapshot of .snapshots/<n>/snapshot
+#       2. the subvolumes nested in @ (/.snapshots, and any others such as
+#          /var/lib/machines) move into it, so no snapshot is left behind
+#       3. its /etc/fstab loses subvolid= options, which would name the old @
+#       4. kernel modules for the kernels in /boot that the snapshot lacks are copied in, so
+#          the restored system boots with drivers (network included) after a kernel update
+#       5. @ becomes @.pre-restore-STAMP, and @.restore-STAMP becomes @
+#     A step that fails puts everything back. @.pre-restore-STAMP is kept, so the restore can
+#     be undone; the end of the run says how to delete it.
+#   any other layout (/ is the default subvolume): snapper rollback.
+#
 # Usage: mercury-snapshot-restore [--dry-run] [--yes] <number>
 #        mercury-snapshot-restore --booted    exit 0 when the system booted from a snapshot
 #        mercury-snapshot-restore [--dry-run] [--yes]   restore the snapshot booted from
 # Exit: 0 done (or would be, or --booted matched), 1 failed or cancelled or no match, 2 usage.
+# (--apply-flat <number> is internal: the root half of the flat restore, run through sudo.)
 set -euo pipefail
+
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
 
 usage() {
   echo "Usage: mercury-snapshot-restore [--dry-run] [--yes] [<number>]" >&2
@@ -17,12 +37,14 @@ usage() {
 dry_run=0
 assume_yes=0
 booted_only=0
+apply_flat=0
 number=""
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry_run=1 ;;
     --yes) assume_yes=1 ;;
     --booted) booted_only=1 ;;
+    --apply-flat) apply_flat=1 ;;
     -h | --help) usage ;;
     -*) usage ;;
     *)
@@ -38,7 +60,130 @@ booted_snapshot() {
   grep -o '\.snapshots/[0-9]\+/snapshot' /proc/cmdline 2>/dev/null | head -1 | grep -o '[0-9]\+' || true
 }
 
-if (( booted_only )); then
+# The btrfs device / lives on. Booted from a snapshot, / is grub-btrfs's overlay, so /home and
+# /var/log (subvolumes of the same filesystem) are asked as well.
+btrfs_device() {
+  local m
+  for m in / /home /var/log; do
+    findmnt -nvo SOURCE -t btrfs --mountpoint "$m" 2>/dev/null && return 0
+  done
+  return 1
+}
+
+# The subvolume booted as /, as "/@" or "/@/.snapshots/<n>/snapshot": from the mount when / is
+# btrfs, else from rootflags=subvol= on the kernel command line (the overlay case).
+root_subvolume() {
+  local flags
+  if [[ $(findmnt -no FSTYPE / 2>/dev/null) == btrfs ]]; then
+    findmnt -no FSROOT /
+    return
+  fi
+  flags=$(grep -o 'rootflags=[^ ]*' /proc/cmdline 2>/dev/null | tail -n 1 || true)
+  tr ',' '\n' <<<"${flags#rootflags=}" | sed -n 's|^subvol=/*|/|p' | tail -n 1
+}
+
+# The root half of the flat restore. Runs as root, with the snapshot number in $number.
+restore_flat() {
+  local dev top stamp snap new old moved=() nested=() rel p q skip src dst ver base copied=() i
+  dev=$(btrfs_device) || {
+    echo "No btrfs filesystem found for /." >&2
+    exit 1
+  }
+  top=$(mktemp -d /run/mercury-restore.XXXXXX)
+  mount -o subvolid=5 -- "$dev" "$top"
+  # shellcheck disable=SC2064 # expand now: the trap must unmount this top
+  trap "umount -- '$top' 2>/dev/null; rmdir -- '$top' 2>/dev/null" EXIT
+
+  snap=$top/@/.snapshots/$number/snapshot
+  if ! btrfs subvolume show -- "$snap" >/dev/null 2>&1; then
+    echo "Snapshot #$number does not exist ($snap)." >&2
+    exit 1
+  fi
+  stamp=$(date +%Y%m%d-%H%M%S)
+  new=$top/@.restore-$stamp
+  old=$top/@.pre-restore-$stamp
+
+  # Puts back what was moved. Called when a step fails.
+  undo() {
+    echo "Restore failed; putting everything back." >&2
+    [[ -e $old && ! -e $top/@ ]] && mv -- "$old" "$top/@"
+    if [[ -d $top/@ ]]; then
+      for ((i = ${#moved[@]} - 1; i >= 0; i--)); do
+        p=${moved[$i]}
+        [[ -e $new/$p && ! -e $top/@/$p ]] && mv -- "$new/$p" "$top/@/$p"
+      done
+    fi
+    [[ -d $new ]] && btrfs subvolume delete -- "$new" >/dev/null 2>&1
+    exit 1
+  }
+
+  echo "1. new root from snapshot #$number"
+  btrfs subvolume snapshot -- "$snap" "$new" >/dev/null || undo
+
+  # Subvolumes below @, top-most only (a nested one moves with its parent). Paths are relative
+  # to the top level: "@/.snapshots", "@/var/lib/machines".
+  while read -r rel; do
+    [[ $rel == @/* ]] && nested+=("${rel#@/}")
+  done < <(btrfs subvolume list -o -- "$top/@" | sed -n 's/^.* path //p')
+  echo "2. carry the nested subvolumes into it"
+  for p in "${nested[@]}"; do
+    skip=0
+    for q in "${nested[@]}"; do
+      [[ $p != "$q" && $p == "$q"/* ]] && skip=1
+    done
+    ((skip)) && continue
+    dst=$new/$p
+    if [[ -d $dst ]]; then
+      # A snapshot holds an empty directory where a nested subvolume was.
+      rmdir -- "$dst" 2>/dev/null || { echo "  skip /$p: the snapshot has files there" >&2; continue; }
+    else
+      mkdir -p -- "$(dirname -- "$dst")"
+    fi
+    mv -- "$top/@/$p" "$dst" || undo
+    moved+=("$p")
+    echo "  /$p"
+  done
+
+  echo "3. fstab without subvolid="
+  if [[ -f $new/etc/fstab ]]; then
+    sed -i -e 's/,subvolid=[0-9]\+//g' -e 's/subvolid=[0-9]\+,//g' -- "$new/etc/fstab" || undo
+  fi
+
+  echo "4. kernel modules for the kernels in /boot"
+  for src in "$top"/@/usr/lib/modules/*/; do
+    src=${src%/}
+    ver=$(basename -- "$src")
+    [[ -f $src/pkgbase && -f $src/vmlinuz ]] || continue
+    [[ -d $new/usr/lib/modules/$ver ]] && continue
+    mkdir -p -- "$new/usr/lib/modules" || undo
+    cp -a --reflink=auto -- "$src" "$new/usr/lib/modules/" || undo
+    base=$(head -n 1 -- "$src/pkgbase")
+    copied+=("$base")
+    echo "  $ver ($base): the snapshot predates it; copied"
+  done
+
+  echo "5. swap: @ -> @.pre-restore-$stamp, the new root -> @"
+  mv -- "$top/@" "$old" || undo
+  mv -- "$new" "$top/@" || undo
+
+  echo
+  echo "Restored snapshot #$number. It boots next; the system as it was is kept as @.pre-restore-$stamp."
+  if ((${#copied[@]})); then
+    echo "The snapshot is older than the kernel in /boot. After the reboot, reinstall it so the package"
+    echo "database agrees again: sudo pacman -S ${copied[*]}"
+  fi
+  echo "To delete the old system once the restored one works:"
+  echo "  sudo mount -o subvolid=5 $dev /mnt && sudo btrfs subvolume delete /mnt/@.pre-restore-$stamp && sudo umount /mnt"
+}
+
+if ((apply_flat)); then
+  ((EUID == 0)) || usage
+  [[ -n $number ]] || usage
+  restore_flat
+  exit 0
+fi
+
+if ((booted_only)); then
   [[ -n $(booted_snapshot) ]]
   exit $?
 fi
@@ -51,32 +196,57 @@ if [[ -z $number ]]; then
   fi
 fi
 
-if ! command -v snapper >/dev/null 2>&1; then
+if ! btrfs_device >/dev/null; then
+  echo "/ is not on btrfs; there are no snapshots to restore." >&2
+  exit 1
+fi
+
+# The flat layout: / is @, or a snapshot inside it when booted from one.
+fsroot=$(root_subvolume)
+flat=0
+[[ $fsroot == /@ || $fsroot =~ ^/@/\.snapshots/[0-9]+/snapshot$ ]] && flat=1
+
+if ((!flat)) && ! command -v snapper >/dev/null 2>&1; then
   echo "snapper is missing. Install it: mercury-pkg-add snapper" >&2
   exit 1
 fi
 
-if (( dry_run )); then
-  echo "would run: sudo snapper -c root rollback $number"
-  echo "then: reboot (the rolled-back system boots next)"
+if ((dry_run)); then
+  if ((flat)); then
+    echo "would run: sudo $SELF --apply-flat $number"
+    echo "  snapshot #$number becomes @; the current @ is kept as @.pre-restore-<time>;"
+    echo "  /.snapshots and other nested subvolumes move along; fstab loses subvolid=;"
+    echo "  kernel modules the snapshot lacks are copied in"
+  else
+    echo "would run: sudo snapper -c root rollback $number"
+  fi
+  echo "then: reboot (the restored system boots next)"
   exit 0
 fi
 
-if (( ! assume_yes )); then
+if ((!assume_yes)); then
   if [[ ! -t 0 ]]; then
-    echo "No terminal to confirm on. Pass --yes to roll back without asking." >&2
+    echo "No terminal to confirm on. Pass --yes to restore without asking." >&2
     exit 1
   fi
-  echo "This rolls the root filesystem back to snapshot #$number. /home is kept."
-  read -r -p "Roll back to #$number? [y/N] " answer
-  [[ ${answer,,} == y || ${answer,,} == yes ]] || { echo "Cancelled."; exit 1; }
+  echo "This makes snapshot #$number the root filesystem from the next boot. /home is kept."
+  ((flat)) && echo "The system as it is now is kept beside it, so this can be undone."
+  read -r -p "Restore #$number? [y/N] " answer
+  [[ ${answer,,} == y || ${answer,,} == yes ]] || {
+    echo "Cancelled."
+    exit 1
+  }
 fi
 
-sudo snapper -c root rollback "$number"
-echo "Rolled back to snapshot #$number."
-if (( ! assume_yes )) && [[ -t 0 ]]; then
+if ((flat)); then
+  sudo -- "$SELF" --apply-flat "$number"
+else
+  sudo snapper -c root rollback "$number"
+  echo "Rolled back to snapshot #$number."
+fi
+if ((!assume_yes)) && [[ -t 0 ]]; then
   read -r -p "Reboot now? [y/N] " answer
-  [[ ${answer,,} == y || ${answer,,} == yes ]] && systemctl reboot
+  if [[ ${answer,,} == y || ${answer,,} == yes ]]; then systemctl reboot; fi
 else
   echo "Reboot to finish: systemctl reboot"
 fi

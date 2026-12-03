@@ -1,0 +1,5 @@
+# Mercury (installed by install.sh step 6), from Omarchy's etc/sudoers.d/omarchy-sudo-no-lecture, -passwd-tries and -sudo-timeout.
+# No first-use lecture; 10 password tries, as faillock; a sudo password lasts 10 minutes.
+Defaults lecture=never
+Defaults passwd_tries=10
+Defaults timestamp_timeout=10

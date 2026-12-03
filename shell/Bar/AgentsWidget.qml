@@ -99,8 +99,11 @@ StatusButton {
     if (root.panelOpen) root.refresh()
   }
 
+  // Accounts and the default agent change only through the panel, which refreshes when it
+  // opens; this catches usage records written from outside. It was every minute, two
+  // subprocesses per bar each time.
   Timer {
-    interval: 60000
+    interval: 300000
     running: true
     repeat: true
     onTriggered: root.refresh()

@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# mercury-theme-set-qt: Qt apps follow the Mercury theme through qtengine, as in Omarchy.
+# qtengine reads ~/.config/qtengine/config.json; that file is written once, pointing its
+# colour scheme at ~/.config/mercury/theme/qtengine.colors (rendered by mercury-theme-set),
+# and then left to the user. QT_QPA_PLATFORMTHEME=qtengine comes from
+# /etc/profile.d/mercury.sh when the plugin is installed. Without qtengine it does nothing.
+# Usage: mercury-theme-set-qt [--dry-run]
+set -euo pipefail
+
+case "${1:-}" in
+  "") dry_run=0 ;;
+  --dry-run) dry_run=1 ;;
+  *) echo "Usage: mercury-theme-set-qt [--dry-run]" >&2; exit 2 ;;
+esac
+
+shopt -s nullglob
+plugins=(/usr/lib/qt6/plugins/platformthemes/libqtengine*.so)
+((${#plugins[@]} > 0)) || exit 0
+
+config=${XDG_CONFIG_HOME:-$HOME/.config}/qtengine/config.json
+[[ ! -e $config ]] || exit 0
+if ((dry_run)); then
+  echo "would write $config"
+  exit 0
+fi
+mkdir -p -- "$(dirname -- "$config")"
+cat >"$config" <<'JSON'
+{
+  "theme": {
+    "colorScheme": "~/.config/mercury/theme/qtengine.colors",
+    "iconTheme": "Adwaita",
+    "style": "Fusion",
+    "quickStyle": "Fusion",
+    "font": { "family": "Adwaita Sans", "size": 11 },
+    "fontFixed": { "family": "monospace", "size": 11 }
+  },
+  "misc": {
+    "singleClickActivate": false,
+    "dialogTheme": "xdgdesktopportal"
+  }
+}
+JSON

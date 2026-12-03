@@ -160,9 +160,8 @@ PanelPopup {
   }
 
   // Midnight rolls today over; a view on the current month follows it.
-  SystemClock {
+  WallClock {
     id: clock
-    precision: SystemClock.Minutes
     onDateChanged: {
       var d = clock.date
       if (d.getDate() === panel.today.getDate() && d.getMonth() === panel.today.getMonth()) return

@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+# mercury-hardware-setup: the hardware fixes and drivers Omarchy applies at install, for the
+# machine this runs on (ported from omarchy/install/hardware: the generic ones; see
+# docs/PARITY.md S1 for what was left out). Each fix checks the hardware first and is skipped
+# when it does not apply or is already in place, so it is safe to run again.
+#   drivers    sof-firmware (Intel SOF audio), vulkan-intel / vulkan-radeon,
+#              intel-media-driver + libvpl + vpl-gpu-rt (or libva-intel-driver on GMA),
+#              wireless-regdb
+#   power      thermald on Intel laptops; intel-lpmd on the Intel laptop CPUs it supports
+#              (Meteor Lake and later); zram and swappiness 100 on machines with 9 GiB or less
+#   wifi       the wireless regulatory domain from the time zone's country; Intel BE200/BE201
+#              (Wi-Fi 7) with 802.11be off, as Omarchy does (EHT drops links); Intel AX211
+#              with NetworkManager's deeper power saving
+# Root work goes through sudo, so run it in a terminal (Setup > Hardware > Apply Fixes;
+# install.sh runs it too). --dry-run lists what would change and touches nothing.
+# --no-packages writes the configuration only and lists the packages to install later
+# (install.sh --no-packages, and the installer's chroot).
+# Usage: mercury-hardware-setup [--dry-run] [--no-packages]
+# Exit: 0 done (or nothing to do), 1 a step failed, 2 usage.
+set -uo pipefail
+export LC_ALL=C
+
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+BIN_DIR=$(dirname -- "$SELF")
+
+dry_run=0
+no_packages=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    --no-packages) no_packages=1 ;;
+    *) echo "Usage: mercury-hardware-setup [--dry-run] [--no-packages]" >&2; exit 2 ;;
+  esac
+done
+
+failed=0
+changed=0
+packages=()
+services=()
+
+say() { printf '%s\n' "$*"; }
+
+# Runs a command as root: directly when root, else through sudo from a terminal. Never runs
+# sudo without a terminal to ask on.
+as_root() {
+  if ((dry_run)); then
+    printf '  would run:'; printf ' %q' "$@"; printf '\n'
+    return 0
+  fi
+  if ((EUID == 0)); then
+    "$@"
+  elif [[ -t 0 ]]; then
+    sudo "$@"
+  else
+    printf '  needs root, run in a terminal:'; printf ' %q' "$@"; printf '\n' >&2
+    return 1
+  fi
+}
+
+# Writes stdin to a root-owned file (0644), unless it already holds exactly that.
+write_root_file() {
+  local dest=$1 content
+  content=$(cat)
+  if [[ -f $dest && $(<"$dest") == "$content" ]]; then
+    say "  ok: $dest"
+    return 0
+  fi
+  say "  write $dest"
+  changed=1
+  if ((dry_run)); then
+    sed 's/^/    | /' <<<"$content"
+    return 0
+  fi
+  as_root install -d -m 0755 -- "$(dirname -- "$dest")" &&
+    printf '%s\n' "$content" | as_root tee -- "$dest" >/dev/null || failed=1
+}
+
+# PCI devices as "vendor device class" (lowercase hex, no 0x), one per line.
+pci_list=$(
+  for dev in /sys/bus/pci/devices/*; do
+    [[ -r $dev/vendor && -r $dev/device && -r $dev/class ]] || continue
+    printf '%s %s %s\n' "$(<"$dev/vendor")" "$(<"$dev/device")" "$(<"$dev/class")"
+  done | sed 's/0x//g' | tr 'A-F' 'a-f'
+)
+
+# pci_id VENDOR DEVICE...: one of the devices is present.
+pci_id() {
+  local vendor=$1 device
+  shift
+  for device in "$@"; do
+    grep -q "^$vendor $device " <<<"$pci_list" && return 0
+  done
+  return 1
+}
+
+# pci_class VENDOR CLASS-PREFIX...: a device of that vendor in one of the classes (e.g. 03 =
+# display, 0401 / 0403 = audio).
+pci_class() {
+  local vendor=$1 class
+  shift
+  for class in "$@"; do
+    grep -q "^$vendor [0-9a-f]* $class" <<<"$pci_list" && return 0
+  done
+  return 1
+}
+
+cpu_vendor=$(awk -F': *' '/^vendor_id/ { print $2; exit }' /proc/cpuinfo 2>/dev/null)
+cpu_model=$(awk -F': *' '/^model[[:space:]]*:/ { print $2; exit }' /proc/cpuinfo 2>/dev/null)
+intel_cpu() { [[ $cpu_vendor == GenuineIntel ]]; }
+has_battery() {
+  local supply
+  for supply in /sys/class/power_supply/*; do
+    [[ -r $supply/type && $(<"$supply/type") == Battery ]] || continue
+    [[ ! -r $supply/scope || $(<"$supply/scope") != Device ]] && return 0
+  done
+  return 1
+}
+want_pkg() {
+  local pkg
+  for pkg in "$@"; do
+    pacman -Q "$pkg" >/dev/null 2>&1 || packages+=("$pkg")
+  done
+}
+want_service() { systemctl is-enabled --quiet "$1" 2>/dev/null || services+=("$1"); }
+
+# --- drivers --------------------------------------------------------------------------------
+say "Drivers"
+pci_class 8086 0401 0403 && want_pkg sof-firmware
+pci_class 8086 03 && want_pkg vulkan-intel
+pci_class 1002 03 && want_pkg vulkan-radeon
+if pci_class 8086 03; then
+  intel_gpu=$(lspci -d 8086: 2>/dev/null | grep -iE 'vga|3d|display' | tr 'A-Z' 'a-z')
+  if [[ $intel_gpu =~ (hd\ graphics|uhd\ graphics|xe|iris|arc|panther\ lake|\[intel\ graphics) ]]; then
+    want_pkg intel-media-driver libvpl vpl-gpu-rt
+  elif [[ $intel_gpu == *gma* ]]; then
+    want_pkg libva-intel-driver
+  fi
+fi
+compgen -G '/sys/class/net/*/wireless' >/dev/null && want_pkg wireless-regdb
+
+# --- power ----------------------------------------------------------------------------------
+say "Power"
+if intel_cpu && has_battery && [[ ! -e /sys/devices/platform/thinkpad_acpi/dytc_lapmode ]] &&
+  [[ $cpu_model =~ ^[0-9]+$ ]] && ((cpu_model >= 42)); then
+  want_pkg thermald
+  want_service thermald.service
+fi
+# Intel's Low Power Mode Daemon knows these hybrid laptop CPUs (Alder Lake and later).
+if intel_cpu && has_battery && [[ $cpu_model =~ ^(151|154|170|172|181|183|186|189|191|204|213)$ ]]; then
+  want_pkg intel-lpmd
+  want_service intel_lpmd.service
+fi
+mem_kib=$(awk '$1 == "MemTotal:" { print $2; exit }' /proc/meminfo)
+if [[ $mem_kib =~ ^[0-9]+$ ]] && ((mem_kib > 0 && mem_kib <= 9437184)); then
+  want_pkg zram-generator
+  write_root_file /etc/systemd/zram-generator.conf.d/95-mercury-low-memory.conf <<'CONF'
+# Mercury (mercury-hardware-setup): 9 GiB of memory or less. Compressed swap in RAM, the
+# size of RAM, so cold pages are compressed instead of evicting program code to disk.
+[zram0]
+zram-size = ram
+compression-algorithm = zstd
+CONF
+  write_root_file /etc/sysctl.d/zz-mercury-low-memory.conf <<'CONF'
+# Mercury (mercury-hardware-setup): with zram, swapping is cheaper than dropping page cache.
+vm.swappiness=100
+CONF
+fi
+
+# --- apply ----------------------------------------------------------------------------------
+say "Packages and services"
+if ((${#packages[@]})) && ((no_packages)); then
+  say "  later (packages skipped): mercury-hardware-setup installs ${packages[*]}"
+  services=()
+elif ((${#packages[@]})); then
+  changed=1
+  say "  install: ${packages[*]}"
+  if ((dry_run)); then
+    say "  would run: mercury-pkg-add ${packages[*]}"
+  else
+    "$BIN_DIR/mercury-pkg-add" "${packages[@]}" || failed=1
+  fi
+else
+  say "  ok: nothing to install"
+fi
+for unit in "${services[@]}"; do
+  changed=1
+  say "  enable $unit"
+  as_root systemctl enable --now "$unit" || failed=1
+done
+
+# --- wifi -----------------------------------------------------------------------------------
+say "Wi-Fi"
+regdom_file=/etc/conf.d/wireless-regdom
+if compgen -G '/sys/class/net/*/wireless' >/dev/null; then
+  if [[ -f $regdom_file ]] && grep -q '^WIRELESS_REGDOM=' "$regdom_file"; then
+    say "  ok: $regdom_file"
+  else
+    timezone=$(readlink -f /etc/localtime 2>/dev/null || true)
+    timezone=${timezone#/usr/share/zoneinfo/}
+    country=""
+    [[ -n $timezone && -f /usr/share/zoneinfo/zone.tab ]] &&
+      country=$(awk -v tz="$timezone" '$3 == tz { print $1; exit }' /usr/share/zoneinfo/zone.tab)
+    if [[ $country =~ ^[A-Z]{2}$ ]]; then
+      # The file comes with wireless-regdb (all lines commented); without it, it is created.
+      existing=""
+      [[ -f $regdom_file ]] && existing=$(<"$regdom_file")
+      write_root_file "$regdom_file" <<<"${existing:+$existing$'\n'}WIRELESS_REGDOM=\"$country\""
+    else
+      say "  skip: no country for the time zone '${timezone:-unset}'"
+    fi
+  fi
+fi
+if pci_id 8086 272b e440; then
+  write_root_file /etc/modprobe.d/mercury-iwlwifi-disable-eht.conf <<'CONF'
+# Mercury (mercury-hardware-setup), as Omarchy: Intel BE200/BE201 Wi-Fi 7 with 802.11be (EHT)
+# off; with it on, links drop and reconnect. Wi-Fi 6E speeds remain.
+options iwlwifi disable_11be=Y
+CONF
+fi
+if pci_id 8086 7e40; then
+  write_root_file /etc/NetworkManager/conf.d/zz-mercury-intel-ax211-powersave.conf <<'CONF'
+# Mercury (mercury-hardware-setup), as Omarchy: Intel AX211 (Meteor Lake CNVi) with Wi-Fi
+# power saving on, which lets the CPU package reach C10 (about 0.7 W less at idle).
+[connection-mercury-intel-ax211-powersave]
+match-device=driver:iwlwifi
+wifi.powersave = 3
+CONF
+fi
+
+if ((dry_run)); then
+  ((changed)) || say "Nothing to change."
+elif ((failed)); then
+  say "Some steps failed (see above)."
+elif ((changed)); then
+  say "Done. Wi-Fi and memory changes apply from the next boot."
+else
+  say "Nothing to change."
+fi
+exit "$failed"

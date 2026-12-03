@@ -7,12 +7,15 @@
 #   ollama       ollama, ollama enabled
 #   nordvpn      nordvpn-bin (AUR), nordvpnd enabled, your user added to the nordvpn group
 #   dropbox      dropbox (AUR); it runs as your user, so it is started from the app menu
-# Usage: mercury-install-service [--dry-run] docker|tailscale|ollama|nordvpn|dropbox
+#   once         once-bin (AUR), once-background enabled, then the ONCE TUI (sudo once)
+#   basecamp     basecamp-cli (AUR), then `basecamp setup` (sign in)
+#   hey          hey-cli (AUR), then `hey setup` (sign in)
+# Usage: mercury-install-service [--dry-run] docker|tailscale|ollama|nordvpn|dropbox|once|basecamp|hey
 # Exit: 0 done (or would be), 1 failed, 2 usage.
 set -euo pipefail
 
 usage() {
-  echo "Usage: mercury-install-service [--dry-run] docker|tailscale|ollama|nordvpn|dropbox" >&2
+  echo "Usage: mercury-install-service [--dry-run] docker|tailscale|ollama|nordvpn|dropbox|once|basecamp|hey" >&2
   exit 2
 }
 
@@ -21,7 +24,7 @@ name=""
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry_run=1 ;;
-    docker | tailscale | ollama | nordvpn | dropbox) name=$arg ;;
+    docker | tailscale | ollama | nordvpn | dropbox | once | basecamp | hey) name=$arg ;;
     *) usage ;;
   esac
 done
@@ -61,5 +64,14 @@ case $name in
   dropbox)
     run mercury-pkg-aur-add dropbox
     echo "Start Dropbox from the app menu. The Dropbox panel appears once dropbox-cli is installed."
+    ;;
+  once)
+    run mercury-pkg-aur-add once-bin
+    run sudo systemctl enable --now once-background.service
+    run sudo once
+    ;;
+  basecamp | hey)
+    run mercury-pkg-aur-add "$name-cli"
+    run "$name" setup
     ;;
 esac

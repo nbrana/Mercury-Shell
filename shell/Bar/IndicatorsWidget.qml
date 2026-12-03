@@ -16,7 +16,8 @@
 //                      terminal. Only shown while on, in the urgent colour.
 //   RemoteSession      a remote desktop server runs (wayvnc, gnome-remote-desktop, krdp,
 //                      krfb). Status only; urgent colour.
-// The security and remote probes poll (sudo 30 s, login 5 min, remote 10 s) and re-run
+// The security and remote probes (Services/SessionProbes, one set for every bar) poll
+// (sudo 30 s, login 5 min, remote 10 s) and re-run
 // whenever a Toggles flag changes, so a script can nudge them with
 // `qs -c mercury ipc call flags sync`. A probe whose command is missing reads as off.
 // Settings (on the bar entry): items (ids above, in order; default all of them),
@@ -68,10 +69,11 @@ Item {
   readonly property bool fixedAtStart: root.section === "left"
 
   // --- state ------------------------------------------------------------------
-  property bool sudoOn: false
-  property bool loginOn: false
-  property var remoteServers: []
-  property bool externalRecorder: false
+  // Probed once for the whole shell, not per bar.
+  readonly property bool sudoOn: SessionProbes.sudoOn
+  readonly property bool loginOn: SessionProbes.loginOn
+  readonly property var remoteServers: SessionProbes.remoteServers
+  readonly property bool externalRecorder: SessionProbes.externalRecorder
   readonly property bool recording: Recording.active === true || root.externalRecorder
   property real micLevel: 0
 
@@ -159,7 +161,7 @@ Item {
     case "ScreenRecording":
       if (Recording.active === true && typeof Recording.stop === "function") Recording.stop()
       else if (root.externalRecorder) {
-        if (root.user !== "") Util.capture(["pkill", "-INT", "-x", "-u", root.user, "gpu-screen-reco|wf-recorder"], function() { root.probeRecorder() })
+        SessionProbes.stopExternalRecorder()
       }
       else Util.run(["qs", "-c", "mercury", "ipc", "call", "capture", "openMenu"])
       break
@@ -174,73 +176,21 @@ Item {
 
   // --- probes -----------------------------------------------------------------
 
-  function probeSudo() {
-    Util.capture([root.binDir + "/mercury-security-sudo", "active"], function(out, code) { root.sudoOn = code === 0 })
+  // The probes this widget's indicators need, registered with SessionProbes.
+  readonly property var probeIds: root.ids.filter(function(id) {
+    return ["RemoteSession", "ScreenRecording", "PasswordlessSudo", "PasswordlessLogin"].indexOf(id) !== -1
+  })
+  property var watchedIds: []
+
+  function syncWatch() {
+    SessionProbes.unwatch(root.watchedIds)
+    root.watchedIds = root.probeIds.slice()
+    SessionProbes.watch(root.watchedIds)
   }
 
-  function probeLogin() {
-    Util.capture([root.binDir + "/mercury-security-login", "active"], function(out, code) { root.loginOn = code === 0 })
-  }
-
-  // Remote desktop servers owned by this user (process names are cut to 15 characters).
-  function probeRemote() {
-    if (!Util.has("pgrep") || root.user === "") return
-    Util.capture(["pgrep", "-l", "-u", root.user, "^(wayvnc|gnome-remote-de|krdpserver|krfb)$"], function(out, code) {
-      var names = []
-      var lines = String(out || "").split("\n")
-      for (let i = 0; i < lines.length; i++) {
-        let name = lines[i].trim().split(/\s+/)[1] || ""
-        if (name === "gnome-remote-de") name = "gnome-remote-desktop"
-        if (name !== "" && names.indexOf(name) === -1) names.push(name)
-      }
-      if (JSON.stringify(names) !== JSON.stringify(root.remoteServers)) root.remoteServers = names
-    })
-  }
-
-  function probeRecorder() {
-    if (!Util.has("pgrep") || root.user === "") return
-    Util.capture(["pgrep", "-x", "-u", root.user, "gpu-screen-reco|wf-recorder"], function(out, code) {
-      root.externalRecorder = code === 0 && Recording.active !== true
-    })
-  }
-
-  function probeAll() {
-    if (root.ids.indexOf("PasswordlessSudo") !== -1) root.probeSudo()
-    if (root.ids.indexOf("PasswordlessLogin") !== -1) root.probeLogin()
-    if (root.ids.indexOf("RemoteSession") !== -1) root.probeRemote()
-    if (root.ids.indexOf("ScreenRecording") !== -1) root.probeRecorder()
-  }
-
-  Component.onCompleted: Qt.callLater(root.probeAll)
-
-  Connections {
-    target: Toggles
-    function onFlagChanged(name, on) { root.probeAll() }
-  }
-
-  Timer {
-    interval: 10000
-    running: root.ids.indexOf("RemoteSession") !== -1 || root.ids.indexOf("ScreenRecording") !== -1
-    repeat: true
-    onTriggered: {
-      if (root.ids.indexOf("RemoteSession") !== -1) root.probeRemote()
-      if (root.ids.indexOf("ScreenRecording") !== -1) root.probeRecorder()
-    }
-  }
-
-  Timer {
-    interval: 30000
-    running: root.ids.indexOf("PasswordlessSudo") !== -1
-    repeat: true
-    onTriggered: root.probeSudo()
-  }
-
-  Timer {
-    interval: 300000
-    running: root.ids.indexOf("PasswordlessLogin") !== -1
-    repeat: true
-    onTriggered: root.probeLogin()
-  }
+  onProbeIdsChanged: if (JSON.stringify(root.probeIds) !== JSON.stringify(root.watchedIds)) root.syncWatch()
+  Component.onCompleted: Qt.callLater(root.syncWatch)
+  Component.onDestruction: SessionProbes.unwatch(root.watchedIds)
 
   // --- recording microphone glow ------------------------------------------------
   // The microphone is the source linked into the recorder's own capture stream, not

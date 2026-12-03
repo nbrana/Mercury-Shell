@@ -64,9 +64,8 @@ Item {
     Qt.callLater(root.focusField)
   }
 
-  SystemClock {
+  WallClock {
     id: clock
-    precision: SystemClock.Minutes
   }
 
   Rectangle {

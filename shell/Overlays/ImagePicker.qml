@@ -59,6 +59,12 @@ Item {
     id: visibleItems
   }
 
+  // The decoded previews (about 15 full-card bitmaps) are dropped a minute after closing.
+  PreviewHold {
+    id: previewHold
+    active: root.opened
+  }
+
   function syncVisible() {
     Model.syncWindow(visibleItems, Model.visibleWindow(root.matching, root.selectedIndex, 7))
   }
@@ -396,7 +402,7 @@ Item {
               Image {
                 id: picture
                 anchors.fill: parent
-                source: card.entry && card.entry.thumb ? "file://" + card.entry.thumb.split("/").map(encodeURIComponent).join("/") : ""
+                source: previewHold.held && card.entry && card.entry.thumb ? "file://" + card.entry.thumb.split("/").map(encodeURIComponent).join("/") : ""
                 sourceSize.width: Math.ceil(root.expandedWidth * (panel.screen ? panel.screen.devicePixelRatio : 1))
                 sourceSize.height: Math.ceil(root.expandedHeight * (panel.screen ? panel.screen.devicePixelRatio : 1))
                 fillMode: Image.PreserveAspectCrop

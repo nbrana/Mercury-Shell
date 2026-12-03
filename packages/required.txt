@@ -7,6 +7,7 @@ niri                    # the Wayland compositor (niri 26.04 or later)
 quickshell              # the shell itself (qs)
 xwayland-satellite      # X11 apps under niri; niri starts it on demand
 polkit                  # authentication agent, served by the shell's Polkit overlay
+qt6-imageformats        # WebP wallpapers: most of themes/*/backgrounds are .webp, which Qt cannot read without it
 
 # Terminal and launching
 ghostty                 # default terminal (Super+Return)
@@ -49,6 +50,8 @@ jq                      # JSON in the monitor and niri helpers
 procps-ng               # pkill
 util-linux              # setpriv, setsid
 dbus                    # dbus-monitor: sleep and lid signals
+python                  # mercury-screensaver-inhibit (standard library only): browsers and players holding off idle
+diffutils               # cmp: install.sh, mercury-lock-pam and mercury-dotfiles-install compare files
 systemd                 # systemd-inhibit, busctl, systemctl
 glib2                   # gsettings: GTK settings from the menu
 

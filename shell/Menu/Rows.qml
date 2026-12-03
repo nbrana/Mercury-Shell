@@ -193,7 +193,7 @@ Item {
         anchors.right: parent.right
         anchors.rightMargin: UiStyle.space(8)
         anchors.verticalCenter: parent.verticalCenter
-        visible: list.deletable && row.hasCursor && !row.modelData.disabled && mouse.containsMouse
+        visible: list.deletable && !!row.modelData.entry && row.hasCursor && !row.modelData.disabled && mouse.containsMouse
         iconText: "󰆴"
         tooltipText: "Uninstall"
         foreground: Util.alpha(Theme.accent, 0.7)

@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Ui
 
 // Lock before sleep. logind waits for a "delay" inhibitor before it suspends or hibernates,
 // and lid close is one of those sleeps. This keeps such an inhibitor, locks the session
@@ -32,6 +33,8 @@ Scope {
 
   // Called with true when sleep is about to start, false on resume.
   function onPrepareForSleep(goingToSleep) {
+    // Clocks counted down through the sleep: read the time again.
+    if (!goingToSleep) WallClockSync.resync()
     if (!root.enabled) return
     if (goingToSleep) {
       root.sleeping = true

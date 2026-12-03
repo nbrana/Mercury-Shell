@@ -180,9 +180,9 @@ Item {
     delay: 900
   }
 
-  SystemClock {
+  WallClock {
     id: clock
-    precision: root.showsSeconds ? SystemClock.Seconds : SystemClock.Minutes
+    step: root.showsSeconds ? 1000 : 60000
   }
 
   CalendarPanel {

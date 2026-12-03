@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# mercury-gaming: install or remove game launchers and tools (Install > Gaming and
+# Remove > Gaming), ported from Omarchy's omarchy-install-gaming-* and
+# omarchy-remove-gaming-*. Meant to run in a terminal: packages come through
+# mercury-pkg-aur-add (pacman for repository packages, yay for the AUR) and ask for sudo
+# there. Steam and the 32-bit graphics drivers need the multilib repository; when it is off,
+# this offers to turn it on (an edit of /etc/pacman.conf, then a full pacman -Syu).
+#   steam            Steam (multilib), with 32-bit Vulkan drivers for this machine's GPU
+#   lutris           Lutris with Wine (staging) and winetricks
+#   heroic           Heroic Games Launcher (AUR): Epic, GOG and Amazon games
+#   epic             Epic Games Launcher (AUR)
+#   retroarch        RetroArch with its menus and the libretro cores in the repositories
+#   moonlight        Moonlight, the game streaming client
+#   minecraft        the Minecraft launcher (AUR)
+#   xbox-controllers xpadneo (AUR) for Xbox controllers over Bluetooth
+#   tools            MangoHud, Gamescope and GameMode (32-bit too with multilib)
+# Usage: mercury-gaming [--dry-run] install|remove <name>
+# Exit: 0 done (or would be), 1 failed or cancelled, 2 usage.
+set -euo pipefail
+
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+BIN_DIR=$(dirname -- "$SELF")
+NAMES="steam lutris heroic epic retroarch moonlight minecraft xbox-controllers tools"
+
+usage() {
+  echo "Usage: mercury-gaming [--dry-run] install|remove <$(tr ' ' '|' <<<"$NAMES")>" >&2
+  exit 2
+}
+
+dry_run=0
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    *) args+=("$arg") ;;
+  esac
+done
+((${#args[@]} == 2)) || usage
+action=${args[0]}
+name=${args[1]}
+[[ $action == install || $action == remove ]] || usage
+[[ " $NAMES " == *" $name "* ]] || usage
+
+run() {
+  if ((dry_run)); then
+    printf 'would run:'; printf ' %q' "$@"; printf '\n'
+  else
+    "$@"
+  fi
+}
+
+x86() { [[ $(uname -m) == x86_64 ]]; }
+multilib_on() { pacman-conf --repo-list 2>/dev/null | grep -qx multilib; }
+
+# Turns the multilib repository on, after asking. Steam and 32-bit drivers live there.
+ensure_multilib() {
+  multilib_on && return 0
+  x86 || { echo "Steam and 32-bit games need an x86_64 machine." >&2; return 1; }
+  echo "This needs the multilib repository (32-bit libraries), which is off."
+  echo "Turning it on uncomments [multilib] in /etc/pacman.conf, then updates the system"
+  echo "(sudo pacman -Syu), so the new repository and the installed packages match."
+  if ((dry_run)); then
+    echo "would run: sudo sed -i '/^#\\[multilib\\]/,/^#Include/ s/^#//' /etc/pacman.conf"
+    echo "would run: sudo pacman -Syu"
+    return 0
+  fi
+  [[ -t 0 ]] || { echo "Run it in a terminal: it asks first." >&2; return 1; }
+  read -r -p "Turn multilib on? [y/N] " answer
+  [[ ${answer,,} == y || ${answer,,} == yes ]] || { echo "Cancelled."; return 1; }
+  grep -q '^#\[multilib\]' /etc/pacman.conf || {
+    echo "No commented [multilib] section in /etc/pacman.conf: add it by hand." >&2
+    return 1
+  }
+  sudo cp -a /etc/pacman.conf "/etc/pacman.conf.mercury-bak-$(date +%Y%m%d-%H%M%S)"
+  sudo sed -i '/^#\[multilib\]/,/^#Include/ s/^#//' /etc/pacman.conf
+  sudo pacman -Syu
+}
+
+# 32-bit Vulkan drivers for the GPUs in this machine (Steam and Wine games need them).
+lib32_gpu() {
+  x86 && multilib_on || return 0
+  local -a pkgs=()
+  lspci 2>/dev/null | grep -iE '(vga|display|3d).*intel' >/dev/null && pkgs+=(lib32-vulkan-intel)
+  lspci 2>/dev/null | grep -iE '(vga|display|3d).*(amd|ati)' >/dev/null && pkgs+=(lib32-vulkan-radeon)
+  pacman -Q nvidia-utils >/dev/null 2>&1 && pkgs+=(lib32-nvidia-utils)
+  ((${#pkgs[@]})) || return 0
+  run "$BIN_DIR/mercury-pkg-add" "${pkgs[@]}"
+}
+
+add() { run "$BIN_DIR/mercury-pkg-aur-add" "$@"; }
+drop() { run "$BIN_DIR/mercury-pkg-drop" "$@"; }
+
+# Starts the installed app from its desktop file, detached from this terminal.
+start() {
+  if ((dry_run)); then
+    echo "would start $1"
+    return 0
+  fi
+  command -v gtk-launch >/dev/null 2>&1 || return 0
+  setsid -f gtk-launch "$1" >/dev/null 2>&1 </dev/null || true
+}
+
+retroarch_packages() {
+  local -a want=(retroarch retroarch-assets-glui retroarch-assets-ozone retroarch-assets-xmb
+    libretro-core-info libretro-overlays libretro-shaders-slang
+    libretro-beetle-pce libretro-beetle-pce-fast libretro-beetle-psx libretro-beetle-psx-hw
+    libretro-beetle-supergrafx libretro-blastem libretro-bsnes libretro-bsnes-hd libretro-desmume
+    libretro-dolphin libretro-flycast libretro-gambatte libretro-genesis-plus-gx libretro-kronos
+    libretro-mame libretro-melonds libretro-mesen libretro-mesen-s libretro-mgba
+    libretro-mupen64plus-next libretro-nestopia libretro-parallel-n64 libretro-picodrive
+    libretro-play libretro-ppsspp libretro-sameboy libretro-scummvm libretro-snes9x libretro-yabause)
+  local pkg
+  for pkg in "${want[@]}"; do
+    pacman -Si "$pkg" >/dev/null 2>&1 && printf '%s\n' "$pkg"
+  done
+}
+
+case "$action:$name" in
+  install:steam)
+    ensure_multilib
+    lib32_gpu
+    add steam
+    echo "Steam starts now; the first start downloads its runtime and takes a while."
+    start steam
+    ;;
+  remove:steam) drop steam ;;
+
+  install:lutris)
+    lib32_gpu
+    add lutris wine-staging wine-mono wine-gecko winetricks python-protobuf
+    echo "Lutris fetches its DXVK and VKD3D runtimes in the background on its first start."
+    start net.lutris.Lutris
+    ;;
+  remove:lutris) drop lutris wine-staging wine-mono wine-gecko winetricks ;;
+
+  install:heroic)
+    lib32_gpu
+    add heroic-games-launcher-bin
+    start heroic
+    ;;
+  remove:heroic) drop heroic-games-launcher-bin ;;
+
+  install:epic)
+    lib32_gpu
+    add epic-games-launcher-bin
+    start epic-games-launcher
+    ;;
+  remove:epic) drop epic-games-launcher-bin ;;
+
+  install:retroarch)
+    mapfile -t pkgs < <(retroarch_packages)
+    add "${pkgs[@]}"
+    start com.libretro.RetroArch
+    ;;
+  remove:retroarch)
+    mapfile -t pkgs < <(pacman -Qq 2>/dev/null | grep -E '^(retroarch|libretro-)' || true)
+    if ((${#pkgs[@]})); then drop "${pkgs[@]}"; fi
+    ;;
+
+  install:moonlight)
+    add moonlight-qt
+    start com.moonlight_stream.Moonlight
+    ;;
+  remove:moonlight) drop moonlight-qt ;;
+
+  install:minecraft)
+    add minecraft-launcher
+    start minecraft-launcher
+    ;;
+  remove:minecraft) drop minecraft-launcher ;;
+
+  install:xbox-controllers)
+    add xpadneo-dkms
+    # xpadneo replaces the kernel's xpad driver for controllers paired over Bluetooth.
+    if ((dry_run)); then
+      echo "would write /etc/modprobe.d/mercury-blacklist-xpad.conf and /etc/modules-load.d/mercury-xpadneo.conf"
+      echo "would add $USER to the input group"
+    else
+      echo "blacklist xpad" | sudo tee /etc/modprobe.d/mercury-blacklist-xpad.conf >/dev/null
+      echo "hid_xpadneo" | sudo tee /etc/modules-load.d/mercury-xpadneo.conf >/dev/null
+      reboot_needed=0
+      if ! id -nG "$USER" | grep -qw input; then
+        sudo usermod -aG input "$USER"
+        reboot_needed=1
+      fi
+      if lsmod | grep -q '^xpad '; then
+        sudo modprobe -r xpad 2>/dev/null || reboot_needed=1
+      fi
+      if ((reboot_needed)); then
+        echo "Restart the computer to finish, then pair the controller in the Bluetooth panel."
+      else
+        sudo modprobe hid_xpadneo
+        echo "Pair the controller in the Bluetooth panel."
+      fi
+    fi
+    ;;
+  remove:xbox-controllers)
+    drop xpadneo-dkms
+    run sudo rm -f /etc/modprobe.d/mercury-blacklist-xpad.conf /etc/modules-load.d/mercury-xpadneo.conf
+    ;;
+
+  install:tools)
+    pkgs=(mangohud gamescope gamemode)
+    if x86 && multilib_on; then pkgs+=(lib32-mangohud lib32-gamemode); fi
+    add "${pkgs[@]}"
+    if ! id -nG "$USER" | grep -qw gamemode; then
+      run sudo usermod -aG gamemode "$USER"
+      echo "Added you to the gamemode group: log out and back in for GameMode's priority boosts."
+    fi
+    cat <<'EOF'
+Use them in Steam's or a launcher's launch options:
+  MangoHud   mangohud %command%          (FPS, frame time, CPU and GPU overlay)
+  GameMode   gamemoderun %command%       (CPU governor and priority while playing)
+  Gamescope  gamescope -f -- %command%   (a small compositor for one game)
+  together   gamemoderun mangohud %command%
+EOF
+    ;;
+  remove:tools) drop mangohud gamescope gamemode lib32-mangohud lib32-gamemode ;;
+esac

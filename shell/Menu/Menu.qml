@@ -571,7 +571,13 @@ PanelWindow {
         text: (path + " " + base.aliases.join(" ") + " " + n.description).toLowerCase()
       }
     })
-    return filterRows(out, q)
+    var hits = filterRows(out, q)
+    // Searching from the top of the menu finds apps too (as Omarchy's menu does), after the
+    // menu's own rows, while an apps provider is in the tree and shown.
+    if (id === "" && q !== "" && ids.some(function(x) { return tree.nodes[x].provider === "apps" })) {
+      hits = hits.concat(Apps.search(q).map(appRow))
+    }
+    return hits
   }
 
   function appRow(entry) {
@@ -848,7 +854,7 @@ PanelWindow {
     var empty = query.text === ""
     var atEnd = query.cursorPosition >= query.text.length
     if (key === Qt.Key_Escape) back()
-    else if (key === Qt.Key_Delete && view.kind === "apps" && rows[selected] && rows[selected].entry) askUninstall(rows[selected].entry)
+    else if (key === Qt.Key_Delete && (view.kind === "apps" || view.kind === "tree") && rows[selected] && rows[selected].entry) askUninstall(rows[selected].entry)
     else if (key === Qt.Key_Backspace && empty && goBack()) { /* stepped up */ }
     else if (key === Qt.Key_Left && empty && view.kind !== "grid" && goBack()) { /* stepped up */ }
     else if (key === Qt.Key_Tab && view.kind === "pick" && view.multi) toggleMark()
@@ -974,7 +980,7 @@ PanelWindow {
         selected: root.selected
         alwaysDetail: root.view.kind !== "tree" && root.view.kind !== "apps"
         searching: query.text !== ""
-        deletable: root.view.kind === "apps"
+        deletable: root.view.kind === "apps" || root.view.kind === "tree"
         maxHeight: Math.max(rowHeight, Math.min(root.frozenRows >= 0 ? root.frozenRows : 100000,
           root.height - (root.frozenTop >= 0 ? root.frozenTop : root.gapsOut) - root.gapsOut
           - root.contentMargin * 2 - root.headerHeight - root.contentSpacing

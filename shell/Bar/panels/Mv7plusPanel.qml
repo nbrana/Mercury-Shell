@@ -31,7 +31,8 @@ PanelPopup {
   readonly property string tool: Quickshell.shellDir + "/../bin/mercury-audio-mv7plus"
 
   // ---- state from the shared store (names match Store.state) ----
-  property bool pipewireHasMv7: false
+  // The chip loads this panel only while PipeWire has the MV7+, so it is present here.
+  property bool pipewireHasMv7: true
   property bool available: true
   property bool deviceConnected: false
   property string deviceError: ""
@@ -87,16 +88,49 @@ PanelPopup {
     panel.send(command.concat([on ? "on" : "off"]))
   }
 
-  // Poll the device while the panel is loaded (the chip's glyph follows the mute state too).
+  // No background polling (as in Omarchy): the state is read when the panel loads (the mic
+  // was just plugged in), when it opens, and every 4 s while it is open, so the hardware
+  // mute button shows. The leader alone reads; the other bars follow through the store.
+  // The first read waits for udev to grant the hidraw node, and a permission error is
+  // retried once.
+  property bool permissionRetried: false
+
+  function readStatus() {
+    if (Store.isLeader(panel)) panel.send(["status"])
+  }
+
+  Timer {
+    id: hotplugDebounce
+    interval: 300
+    onTriggered: panel.readStatus()
+  }
+
+  Timer {
+    id: permissionRetry
+    interval: 600
+    onTriggered: panel.readStatus()
+  }
+
+  onDeviceErrorChanged: {
+    if (panel.deviceError === "permission" && !panel.permissionRetried) {
+      panel.permissionRetried = true
+      permissionRetry.restart()
+    }
+  }
+
   Timer {
     interval: 4000
     repeat: true
-    running: true
-    triggeredOnStart: true
-    onTriggered: panel.send(["status"])
+    running: panel.opened
+    onTriggered: panel.readStatus()
   }
 
-  Component.onCompleted: Store.register(panel)
+  onOpenedChanged: if (panel.opened) panel.readStatus()
+
+  Component.onCompleted: {
+    Store.register(panel)
+    hotplugDebounce.restart()
+  }
   Component.onDestruction: Store.unregister(panel)
 
   onTextKey: (text, modifiers) => {

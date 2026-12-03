@@ -2,18 +2,27 @@
 # mercury-install: put Mercury Shell in place. Idempotent: run it again at any time.
 #   a. ~/.config/quickshell/mercury -> shell/
 #   b. every bin/mercury-* -> ~/.local/bin
+#      Links in ~/.local/bin to mercury-* commands that no longer exist are removed.
 #   c. niri: ~/.config/mercury/niri/mercury.kdl -> niri/mercury.kdl, and one include line
-#      for it at the end of ~/.config/niri/config.kdl. niri's default config starts waybar;
+#      for it at the end of ~/.config/niri/config.kdl. A missing config.kdl starts as niri's
+#      own default config (what niri writes on its first start), so a fresh install has the
+#      same base binds as one where niri already ran. niri's default config starts waybar;
 #      that line is commented out, since Mercury Shell is the bar.
 #      Empty generated includes ~/.config/mercury/niri/{outputs,animations,gaps,windows,input}.kdl
 #      are created when missing; existing ones are left alone.
 #   d. ~/.config/mercury/{theme,niri} and ~/.local/state/mercury/{toggles,battery}
-#   e. ~/.config/environment.d/50-mercury.conf: ~/.local/bin on PATH for the desktop session
+#   e. ~/.config/environment.d/50-mercury.conf: ~/.local/bin on PATH for the desktop session,
+#      and a check that the running niri has it (niri-session needs /etc/profile.d/mercury.sh)
 #   f. wallpapers: git lfs pull, when the checkout holds LFS pointer files instead of images
 #   g. theme: mercury-theme-set catppuccin, only when no theme has been set yet
+#   h. notification daemons: a note when mako, dunst or swaync could take the notification
+#      name from the shell
+#   i. migrations: bin/mercury-migrate (a fresh account marks them done instead)
 # Nothing is deleted. A real file or directory that is not already our link is moved to
 # NAME.mercury-bak-STAMP before a link replaces it, and config.kdl is copied to a backup
-# before the include line is added. Installs no packages and uses no sudo.
+# before the include line is added. A symlink that points elsewhere (an older checkout) is
+# replaced, and its old target printed. The only removals are dangling mercury-* links in
+# ~/.local/bin. Installs no packages and uses no sudo.
 # Usage: mercury-install [--dry-run] [--help]
 set -euo pipefail
 
@@ -29,7 +38,8 @@ Links Mercury Shell into place and adds its niri include. Safe to run again.
 Steps: quickshell config link, bin/mercury-* links in ~/.local/bin, niri include
 (~/.config/niri/config.kdl), the ~/.config/mercury and state directories, and the
 desktop session PATH (~/.config/environment.d/50-mercury.conf), the wallpapers
-(git lfs pull), and a first theme when none is set.
+(git lfs pull), a first theme when none is set, and a check for other notification
+daemons. Dangling mercury-* links in ~/.local/bin are removed.
 EOF
 }
 
@@ -57,6 +67,7 @@ MERC="$CONF/mercury"
 NIRI_DIR="$CONF/niri"
 CFG="$NIRI_DIR/config.kdl"
 INCLUDE='include "~/.config/mercury/niri/mercury.kdl"'
+NIRI_DEFAULT=/usr/share/doc/niri/default-config.kdl
 
 say() { printf '%s\n' "$*"; }
 
@@ -74,14 +85,18 @@ backup() {
   act mv -- "$1" "$dst"
 }
 
-# Link DST to SRC. Leaves a correct link alone; backs up anything else in the way.
+# Link DST to SRC. Leaves a correct link alone and replaces a link that points elsewhere (a
+# moved or second checkout); backs up a real file or directory in the way.
 link_ours() {
   local src="$1" dst="$2"
   if [[ -L $dst ]] && [[ $(readlink -f -- "$dst") == "$(readlink -f -- "$src")" ]]; then
     say "  ok: $dst"
     return 0
   fi
-  if [[ -e $dst || -L $dst ]]; then
+  if [[ -L $dst ]]; then
+    say "  replace link $dst (was -> $(readlink -- "$dst"))"
+    act rm -f -- "$dst"
+  elif [[ -e $dst ]]; then
     backup "$dst"
   fi
   act mkdir -p -- "$(dirname -- "$dst")"
@@ -167,6 +182,16 @@ for src in "$REPO"/bin/mercury-*; do
   [[ -x $src ]] || say "  warning: $src is not executable"
   link_ours "$src" "$BIN/$(basename -- "$src")"
 done
+# A command removed or renamed in the repo leaves a dangling link behind. Only links named
+# mercury-* whose target is gone and that pointed into a bin/ directory are removed.
+for dst in "$BIN"/mercury-*; do
+  [[ -L $dst && ! -e $dst ]] || continue
+  [[ -e $REPO/bin/$(basename -- "$dst") ]] && continue # relinked above
+  target=$(readlink -- "$dst")
+  [[ $target == */bin/mercury-* ]] || continue
+  say "  remove stale link $dst (-> $target)"
+  act rm -f -- "$dst"
+done
 
 say "c. Mercury niri config and niri include"
 act mkdir -p -- "$MERC/theme" "$MERC/niri" "$HOME/.local/state/mercury"
@@ -188,6 +213,14 @@ elif [[ -e $CFG ]]; then
   if ((!DRY)); then
     cp -pL -- "$CFG" "$CFG.mercury-bak-$STAMP"
     printf '\n// Mercury Shell (added by mercury-install). Keep it last so Mercury binds win.\n%s\n' "$INCLUDE" >>"$CFG"
+  fi
+elif [[ -f $NIRI_DEFAULT ]]; then
+  # niri writes this same default on its first start when config.kdl is missing.
+  say "  create $CFG from niri's default config ($NIRI_DEFAULT), with the include line"
+  act mkdir -p -- "$NIRI_DIR"
+  if ((!DRY)); then
+    sed 's|^spawn-at-startup "waybar"$|// spawn-at-startup "waybar"  // Mercury Shell is the bar.|' -- "$NIRI_DEFAULT" >"$CFG"
+    printf '\n// Mercury Shell (added by mercury-install). Keep it last so Mercury binds win.\n// Settings below this line override Mercury.\n%s\n' "$INCLUDE" >>"$CFG"
   fi
 else
   say "  create $CFG with the include line"
@@ -218,6 +251,24 @@ ensure_text "$CONF/environment.d/50-mercury.conf" '# Mercury: put ~/.local/bin o
 # mercury-* commands from there. systemd reads this when the user session starts, so it
 # takes effect at the next login.
 PATH=$HOME/.local/bin:${PATH}'
+# niri-session replaces that PATH with the login shell's (systemctl --user import-environment),
+# so the login shell needs ~/.local/bin as well: install.sh puts /etc/profile.d/mercury.sh in
+# place for that. Check the niri that is running now, when there is one.
+niri_pid=$(pgrep -u "$(id -u)" -x niri 2>/dev/null | head -n 1 || true)
+if [[ -n $niri_pid && -r /proc/$niri_pid/environ ]]; then
+  niri_path=$(tr '\0' '\n' <"/proc/$niri_pid/environ" | sed -n 's/^PATH=//p')
+  case ":$niri_path:" in
+    *":$BIN:"*) say "  ok: the running niri session has $BIN on PATH" ;;
+    *)
+      say "  warning: the running niri session's PATH lacks $BIN, so niri binds and the shell's"
+      say "  menu cannot find the mercury-* commands. Run ./install.sh (it installs"
+      say "  /etc/profile.d/mercury.sh), then log out and back in."
+      ;;
+  esac
+fi
+if [[ ! -f /etc/profile.d/mercury.sh ]]; then
+  say "  note: /etc/profile.d/mercury.sh is missing; ./install.sh installs it (needs sudo)"
+fi
 
 # A clone made before `git lfs install` holds small text pointers instead of the images.
 say "f. Wallpapers (Git LFS)"
@@ -238,11 +289,44 @@ fi
 
 # Without a theme there is no colors.json, niri border colours, terminal theme or background.
 say "g. Theme"
+# Read before the theme step: an account without a theme is a fresh install, which already
+# has what the migrations bring (step i marks them done instead of running them).
+fresh_account=1
+[[ -f $MERC/theme/name ]] && fresh_account=0
 if [[ -f $MERC/theme/name ]]; then
   say "  ok: theme $(head -n 1 -- "$MERC/theme/name")"
 else
   say "  apply the default theme: mercury-theme-set catppuccin"
   act "$REPO/bin/mercury-theme-set" catppuccin
+fi
+
+# D-Bus starts a notification daemon on the first notification when nothing owns the name
+# yet. One that starts before the shell keeps org.freedesktop.Notifications for the session.
+say "h. Notification daemons"
+others=()
+for unit in mako dunst swaync; do
+  [[ -f /usr/lib/systemd/user/$unit.service ]] || continue
+  [[ $(readlink -- "$CONF/systemd/user/$unit.service" 2>/dev/null || true) == /dev/null ]] && continue
+  others+=("$unit.service")
+done
+if ((${#others[@]})); then
+  say "  note: ${others[*]} can take notifications from the shell if one is sent before it starts."
+  say "  If this account only uses Mercury, mask them: systemctl --user mask ${others[*]}"
+else
+  say "  ok: no other notification daemon can be started by D-Bus"
+fi
+
+# Migrations: files Mercury does not own (a copied ~/.bashrc, rendered theme files), brought
+# up to date after the repo changed (bin/mercury-migrate, migrations/).
+say "i. Migrations"
+if ((fresh_account)); then
+  say "  fresh account: mark the migrations done"
+  act "$REPO/bin/mercury-migrate" --mark-all
+elif pending=$("$REPO/bin/mercury-migrate" --pending); then
+  say "  run: $(tr '\n' ' ' <<<"$pending")"
+  act "$REPO/bin/mercury-migrate" || say "  warning: a migration failed; run mercury-migrate again"
+else
+  say "  ok: none pending"
 fi
 
 if ((DRY)); then

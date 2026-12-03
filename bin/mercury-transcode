@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# mercury-transcode: make a picture or video smaller for sharing (Trigger > Transcode), as
+# Omarchy's omarchy-transcode. The result sits beside the original as
+# <name>-<resolution>.<format> and is put on the clipboard as a file, ready to paste into a
+# chat or an email.
+#   pictures  jpg or png; high (3160 px wide at most), medium (2160) or low (1080)
+#   videos    mp4 (H.264; H.265 at 4k) or gif; 4k, 1080p or 720p tall
+# With no arguments it asks: the file through the desktop file chooser, the format and size
+# through the Mercury menu (mercury-pick). Needs imagemagick for pictures, ffmpeg for videos.
+# Usage: mercury-transcode [INPUT [FORMAT [RESOLUTION]]]
+# Exit: 0 done, 1 failed or cancelled, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-transcode [INPUT [FORMAT [RESOLUTION]]]" >&2
+  exit 2
+}
+(($# <= 3)) || usage
+[[ ${1:-} != -* ]] || usage
+
+notify() { notify-send -a Transcode "$@" 2>/dev/null || true; }
+fail() {
+  echo "$1" >&2
+  notify -u critical "Transcode" "$1"
+  exit 1
+}
+
+input=${1:-}
+format=${2:-}
+resolution=${3:-}
+
+if [[ -z $input ]]; then
+  input=$(mercury-launch-file-chooser --title "Transcode a picture or video" \
+    --extensions "jpg jpeg png webp gif heic avif tif tiff mp4 mov m4v mkv webm avi" | head -n 1) || exit 1
+fi
+[[ -f $input ]] || fail "File not found: $input"
+
+mime=$(file -b --mime-type -- "$input")
+case $mime in
+  image/*) type=picture ;;
+  video/*) type=video ;;
+  *) fail "Not a picture or video: $mime" ;;
+esac
+
+if [[ -z $format ]]; then
+  if [[ $type == picture ]]; then
+    format=$(mercury-pick "Format" jpg png) || exit 1
+  else
+    format=$(mercury-pick "Format" mp4 gif) || exit 1
+  fi
+fi
+if [[ -z $resolution ]]; then
+  if [[ $type == picture ]]; then
+    resolution=$(mercury-pick "Size" high medium low) || exit 1
+  else
+    resolution=$(mercury-pick "Size" 4k 1080p 720p) || exit 1
+  fi
+fi
+
+dir=$(dirname -- "$input")
+base=$(basename -- "$input")
+output="$dir/${base%.*}-$resolution.$format"
+[[ ! -e $output ]] || fail "Already there: $output"
+
+if [[ $type == picture ]]; then
+  command -v magick >/dev/null 2>&1 || fail "Pictures need imagemagick: mercury-pkg-add imagemagick"
+  case $resolution in
+    high) resize='3160x>' ;;
+    medium) resize='2160x>' ;;
+    low) resize='1080x>' ;;
+    *) fail "Picture sizes: high, medium, low" ;;
+  esac
+  case $format in
+    jpg) magick -- "$input" -resize "$resize" -quality 85 -strip "$output" ;;
+    png)
+      magick -- "$input" -resize "$resize" -strip -define png:compression-filter=5 \
+        -define png:compression-level=9 -define png:compression-strategy=1 \
+        -define png:exclude-chunk=all "$output"
+      ;;
+    *) fail "Picture formats: jpg, png" ;;
+  esac
+else
+  command -v ffmpeg >/dev/null 2>&1 || fail "Videos need ffmpeg: mercury-pkg-add ffmpeg"
+  case $resolution in
+    4k) scale='scale=-2:2160' ;;
+    1080p) scale='scale=-2:1080' ;;
+    720p) scale='scale=-2:720' ;;
+    *) fail "Video sizes: 4k, 1080p, 720p" ;;
+  esac
+  notify "Transcoding" "$base to $format at $resolution"
+  case $format in
+    mp4)
+      if [[ $resolution == 4k ]]; then
+        codec=(-c:v libx265 -preset slow -crf 24 -tag:v hvc1)
+      else
+        codec=(-c:v libx264 -preset fast -crf 23)
+      fi
+      ffmpeg -hide_banner -loglevel error -nostdin -i "$input" -vf "$scale" "${codec[@]}" \
+        -c:a aac -b:a 192k -movflags +faststart "$output"
+      ;;
+    gif)
+      ffmpeg -hide_banner -loglevel error -nostdin -i "$input" \
+        -vf "fps=10,$scale:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse" "$output"
+      ;;
+    *) fail "Video formats: mp4, gif" ;;
+  esac
+fi
+
+# On the clipboard as a file (text/uri-list), so it pastes as an attachment.
+uri="file://$(jq -rn --arg path "$(realpath -- "$output")" '$path | split("/") | map(@uri) | join("/")')"
+printf '%s\n' "$uri" | wl-copy --type text/uri-list 2>/dev/null || true
+notify "Transcoded" "$(basename -- "$output") is on the clipboard and beside the original."
+echo "$output"

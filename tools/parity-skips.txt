@@ -1,0 +1,187 @@
+# Differences from Omarchy decided on, so tools/parity-check.sh does not report them again.
+# One per line: <section> <item>  # why. Items match case-insensitively: a key combination
+# (binds), a menu id or label (menu), a template file (templates), a theme or package name.
+
+# --- binds ---
+binds ALT+SPACE                    # dictation: AI tools deferred
+binds CTRL+SPACE                   # needs a bind that does not consume the key; niri has none
+binds SUPER+CTRL+Z                 # zoom: niri has no zoom action
+binds SUPER+CTRL+ALT+Z             # zoom: niri has no zoom action
+binds SUPER+MOUSE:272              # move window: niri does Mod+drag itself
+binds SUPER+MOUSE:273              # resize window: niri does Mod+right-drag itself
+binds SUPER+SHIFT+W                # Omawrite: Omarchy's own app
+binds SUPER+SHIFT+XF86MENU         # Omarchy menu on the Copilot key; Super+Space opens Mercury's
+
+# --- menu ---
+menu appearance.top-bar            # Omarchy's macOS-style menu bar, not Mercury's bar
+menu appearance.windows.one-window-ratio-off   # Hyprland layout option; niri has one layout
+menu appearance.windows.one-window-ratio-on    # Hyprland layout option
+menu appearance.workspace-layout               # Hyprland dwindle/scrolling/floating; niri scrolls
+menu appearance.workspace-layout.dwindle
+menu appearance.workspace-layout.floating
+menu appearance.workspace-layout.scrolling
+menu install.ai.cli.amp            # AI tools deferred (2026-12-03)
+menu install.ai.cli.antigravity
+menu install.ai.cli.deepseek
+menu install.ai.cli.devin
+menu install.ai.cli.freebuff
+menu install.ai.cli.grok
+menu install.ai.cli.kilo
+menu install.ai.cli.minimax
+menu install.ai.cli.muse
+menu install.ai.cli.oh-my-pi
+menu install.ai.cli.ori
+menu install.ai.desktop.chatgpt
+menu install.ai.desktop.grok-bot
+menu install.ai.desktop.herdr
+menu install.ai.desktop.hermes
+menu remove.ai.cli.amp
+menu remove.ai.cli.antigravity
+menu remove.ai.cli.deepseek
+menu remove.ai.cli.devin
+menu remove.ai.cli.freebuff
+menu remove.ai.cli.grok
+menu remove.ai.cli.kilo
+menu remove.ai.cli.minimax
+menu remove.ai.cli.muse
+menu remove.ai.cli.oh-my-pi
+menu remove.ai.cli.ori
+menu remove.ai.desktop.chatgpt
+menu remove.ai.desktop.grok-bot
+menu remove.ai.desktop.hermes
+menu remove.dictation              # dictation: AI tools deferred
+menu remove.dictation.hex
+menu remove.dictation.superwhisper
+menu remove.dictation.voxtype
+menu setup.default.dictation
+menu setup.default.dictation.hex
+menu setup.default.dictation.superwhisper
+menu setup.default.dictation.voxtype
+menu install.preinstalls           # Omarchy's preinstalled app bundle
+menu remove.preinstalls
+menu install.service.microsoft     # Omarchy's Microsoft web-app bundle
+menu remove.service.microsoft
+menu learn.community               # Omarchy's community links
+menu learn.hyprland                # Hyprland docs (niri's are under Learn)
+menu learn.omarchy                 # Omarchy manual
+menu setup.config.hyprland         # Hyprland config; niri's is Setup > Config > niri
+menu setup.config.hyprsunset       # hyprsunset; Mercury's night light is wlsunset
+menu update.config.hyprland
+menu update.config.hyprsunset
+menu update.process.hyprsunset
+menu setup.keyboard.inputs         # Hyprland per-device input config
+menu setup.plugin                  # Omarchy plugins
+menu setup.plugin.add
+menu setup.plugin.clone
+menu setup.plugin.disable
+menu setup.plugin.enable
+menu setup.plugin.remove
+menu setup.region.edition          # Omarchy's China edition mirrors
+menu setup.region.edition.cn
+menu setup.region.edition.global
+menu trigger.hardware.touchpad-haptics       # the helper is only in Omarchy's repo
+menu trigger.hardware.touchpad-haptics.high
+menu trigger.hardware.touchpad-haptics.low
+menu trigger.hardware.touchpad-haptics.mid
+menu trigger.toggle.crash-capture-off        # Omarchy's crash reporter
+menu trigger.toggle.crash-capture-on
+menu update.bootloader             # Omarchy's switch to systemd-boot; Setup > Security > Secure Boot
+menu update.channel                # Omarchy release channels
+menu update.channel.dev
+menu update.channel.rc
+menu update.channel.stable
+menu update.omarchy                # Omarchy self-update
+menu update.games                  # Omarchy's Game Vibes catalogue
+menu install.gaming.vibes          # Omarchy's Game Vibes catalogue
+menu remove.gaming.vibes
+
+# --- templates ---
+templates claude.json.tpl          # AI tools deferred
+templates pi.json.tpl              # AI tools deferred
+templates hermes.yaml.tpl          # AI tools deferred
+templates herdr-app.json.tpl       # Herdr, Omarchy's app
+templates t3code.css.tpl           # T3 Code: AI tools deferred
+templates t3code.json.tpl
+templates hyprland.lua.tpl         # niri's colours are niri.kdl
+templates hyprland-preview-share-picker.css.tpl   # Hyprland screen-share picker
+templates shell.toml.tpl           # Omarchy's shell palette; Mercury's is colors.json
+templates gum_env.lua.tpl          # ported as gum.sh.tpl
+
+# --- packages ---
+packages hyprland                  # Hyprland and its tools: Mercury runs niri
+packages hyprland-guiutils
+packages hyprpicker
+packages hyprsunset
+packages xdg-desktop-portal-hyprland
+packages uwsm
+packages wlroots0.20
+packages sway
+packages seatd
+packages kmscon                    # Omarchy's console
+packages plymouth                  # Omarchy's boot splash
+packages terminus-font
+packages docker                    # containers are a choice, not part of the desktop
+packages docker-buildx
+packages docker-compose
+packages podman
+packages crun
+packages nvidia-container-toolkit
+packages qemu-user-static-binfmt
+packages libreoffice-fresh         # app choices left to the user
+packages pinta
+packages papers
+packages gnome-disk-utility
+packages dotnet-runtime            # language runtimes and build tools Omarchy preinstalls
+packages nodejs
+packages ruby
+packages lua51
+packages luarocks
+packages uv
+packages python-poetry-core
+packages cmake
+packages base-devel
+packages fakeroot
+packages tree-sitter-cli
+packages usage
+packages postgresql-libs
+packages mariadb-libs
+packages libyaml
+packages libvips
+packages fcitx5                    # input methods: mercury-setup-input-method installs them
+packages fcitx5-gtk
+packages fcitx5-qt
+packages fcitx5-chewing
+packages fcitx5-chinese-addons
+packages fcitx5-hangul
+packages fcitx5-mozc
+packages fcitx5-table-extra
+packages vulkan-intel              # hardware: mercury-hardware-setup picks them per machine
+packages vulkan-radeon
+packages intel-media-driver
+packages libva-intel-driver
+packages libvpl
+packages vpl-gpu-rt
+packages thermald
+packages intel-lpmd
+packages libva-nvidia-driver
+packages nvidia-utils
+packages broadcom-wl-dkms
+packages linux-firmware-marvell
+packages asusctl
+packages qt6-base                  # pulled in by quickshell
+packages qt6-declarative
+packages qt6-svg
+packages qt6-wayland
+packages qt6-multimedia
+packages ffmpeg                    # pulled in by gpu-screen-recorder and others
+packages pamixer                   # Mercury uses wpctl
+packages socat                     # Mercury's scripts use python3 for sockets
+packages v4l2loopback-dkms         # virtual camera: OBS installs what it needs
+packages v4l2loopback-utils
+packages bluez-tools               # Omarchy's Bluetooth agent; the shell has its own
+packages lsp-plugins-lv2           # Omarchy's speaker tuning limiter (model-specific, S1)
+packages woff2-font-awesome        # Waybar's icon font
+menu install.gaming.battlenet              # Battle.net through umu/Wine: not ported (needs GE-Proton set-up)
+menu remove.gaming.battlenet
+menu remove.gaming.xbox-controllers        # ported; the label differs only by an icon
+menu install.gaming.retro-launcher         # Omarchy's RetroArch launcher web page; RetroArch itself is ported

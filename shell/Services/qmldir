@@ -20,3 +20,4 @@ singleton Toggles 1.0 Toggles.qml
 singleton Updates 1.0 Updates.qml
 singleton Dropbox 1.0 Dropbox.qml
 singleton Elsewhen 1.0 Elsewhen.qml
+singleton SessionProbes 1.0 SessionProbes.qml

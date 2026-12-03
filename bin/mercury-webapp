@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# mercury-webapp: web apps, as Omarchy's omarchy-webapp-*: a site in its own window (a
+# Chromium-family browser's --app mode), with a launcher entry and an icon.
+#   install [NAME URL [ICON]]   add one (no arguments: asks). ICON is an image URL or file;
+#                               without one, the site's own apple-touch-icon or favicon
+#   launch URL                  open URL as a web app (the launcher entries run this)
+#   list                        installed web apps as "name<TAB>id", for the menu's list row
+#   remove ID                   remove one (its launcher entry and icon)
+# Entries are ~/.local/share/applications/mercury-webapp-<id>.desktop; icons
+# ~/.local/share/icons/hicolor/256x256/apps/mercury-webapp-<id>.png. The browser is the
+# default one when it is Chromium-family, else the first of Chromium, Chrome, Brave, Edge and
+# Vivaldi installed (Firefox has no app mode).
+# Usage: mercury-webapp install [NAME URL [ICON]] | launch URL | list | remove ID
+# Exit: 0 done, 1 failed or cancelled, 2 usage.
+set -euo pipefail
+
+APPS=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+ICONS=${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/256x256/apps
+URL_RE='^https?://[^[:space:]"`$\\]+$'
+
+usage() {
+  echo "Usage: mercury-webapp install [NAME URL [ICON]] | launch URL | list | remove ID" >&2
+  exit 2
+}
+
+# A file-name-safe id from the name: lowercase letters, digits and dashes.
+slug() {
+  local s=${1,,}
+  s=$(tr -c 'a-z0-9\n' '-' <<<"$s" | tr -s '-')
+  s=${s#-}
+  s=${s%-}
+  printf '%s' "${s:-webapp}"
+}
+
+browser_cmd() {
+  local default cmd
+  default=$(xdg-settings get default-web-browser 2>/dev/null || true)
+  case $default in
+    chromium*) cmd=chromium ;;
+    google-chrome*) cmd=google-chrome-stable ;;
+    brave*) cmd=brave ;;
+    microsoft-edge*) cmd=microsoft-edge-stable ;;
+    vivaldi*) cmd=vivaldi-stable ;;
+    *) cmd="" ;;
+  esac
+  if [[ -n $cmd ]] && command -v "$cmd" >/dev/null 2>&1; then
+    printf '%s' "$cmd"
+    return
+  fi
+  for cmd in chromium google-chrome-stable brave microsoft-edge-stable vivaldi-stable; do
+    command -v "$cmd" >/dev/null 2>&1 && { printf '%s' "$cmd"; return; }
+  done
+  return 1
+}
+
+download() {
+  curl -fsSL --max-time 10 --proto '=https,http' -o "$2" -- "$1" 2>/dev/null && [[ -s $2 ]]
+}
+
+# The site's own icon: an apple-touch-icon link on its page, /apple-touch-icon.png, then
+# /favicon.ico. Nothing is asked of any other site.
+site_icon() {
+  local url=$1 dest=$2 origin page href
+  origin=$(sed -E 's#^(https?://[^/]+).*#\1#' <<<"$url")
+  page=$(curl -fsSL --max-time 5 --proto '=https,http' -- "$url" 2>/dev/null | head -c 200000 | tr '\n' ' ' || true)
+  href=$(grep -oiE "<link[^>]*rel=[\"'][^\"']*apple-touch-icon[^\"']*[\"'][^>]*>" <<<"$page" |
+    grep -oiE "href=[\"'][^\"']+[\"']" | head -n 1 | sed -E "s/^href=[\"']//I; s/[\"']$//" || true)
+  case $href in
+    https://* | http://*) ;;
+    //*) href="https:$href" ;;
+    /*) href="$origin$href" ;;
+    ?*) href="$origin/$href" ;;
+  esac
+  { [[ -n $href ]] && download "$href" "$dest"; } ||
+    download "$origin/apple-touch-icon.png" "$dest" ||
+    download "$origin/favicon.ico" "$dest"
+}
+
+ask() {
+  local prompt=$1 placeholder=$2 answer
+  if command -v gum >/dev/null 2>&1; then
+    gum input --prompt "$prompt " --placeholder "$placeholder"
+  else
+    read -r -p "$prompt " answer
+    printf '%s' "$answer"
+  fi
+}
+
+install_app() {
+  local name=${1:-} url=${2:-} icon=${3:-} id desktop icon_file icon_value=applications-internet
+  if [[ -z $name ]]; then
+    [[ -t 0 ]] || usage
+    name=$(ask "Name:" "My App")
+    url=$(ask "URL:" "https://example.com")
+    icon=$(ask "Icon URL (empty: the site's own):" "https://example.com/icon.png")
+  fi
+  name=$(tr -d '\000-\037' <<<"$name")
+  [[ -n $name ]] || { echo "A web app needs a name." >&2; exit 1; }
+  [[ $url =~ $URL_RE ]] || { echo "Not a web address: $url (it starts with https://)" >&2; exit 1; }
+  browser_cmd >/dev/null || echo "Note: web apps open in Chromium, Chrome, Brave, Edge or Vivaldi; install one (Install > Browser)."
+
+  id=$(slug "$name")
+  desktop=$APPS/mercury-webapp-$id.desktop
+  icon_file=$ICONS/mercury-webapp-$id.png
+  mkdir -p -- "$APPS" "$ICONS"
+  if [[ -n $icon && -f $icon ]]; then
+    cp -- "$icon" "$icon_file" && icon_value=$icon_file
+  elif [[ -n $icon ]]; then
+    [[ $icon =~ $URL_RE ]] && download "$icon" "$icon_file" && icon_value=$icon_file
+  else
+    site_icon "$url" "$icon_file" && icon_value=$icon_file
+  fi
+  [[ $icon_value == "$icon_file" ]] || { rm -f -- "$icon_file"; echo "No icon found; using a generic one."; }
+
+  # Desktop entry escaping: in Name a backslash doubles; the URL (checked above: no spaces,
+  # quotes, backticks, dollars or backslashes) only needs % doubled inside its quotes.
+  local name_field=${name//\\/\\\\}
+  local exec_url=${url//%/%%}
+  cat >"$desktop" <<EOF
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=$name_field
+Comment=Web app: $url
+Exec=mercury-webapp launch "$exec_url"
+Icon=$icon_value
+Terminal=false
+StartupNotify=true
+Categories=Network;WebBrowser;
+X-Mercury-WebApp=$url
+EOF
+  chmod 644 -- "$desktop"
+  update-desktop-database "$APPS" >/dev/null 2>&1 || true
+  echo "Added $name: it is in the app launcher."
+}
+
+case "${1:-}" in
+  install)
+    shift
+    (($# == 0 || $# == 2 || $# == 3)) || usage
+    install_app "$@"
+    ;;
+  launch)
+    (($# == 2)) || usage
+    [[ $2 =~ $URL_RE ]] || { echo "Not a web address: $2" >&2; exit 1; }
+    if ! cmd=$(browser_cmd); then
+      notify-send -u critical "Web app" "Web apps need Chromium, Chrome, Brave, Edge or Vivaldi (Install > Browser)." 2>/dev/null || true
+      echo "Web apps need a Chromium-family browser." >&2
+      exit 1
+    fi
+    exec setsid -f "$cmd" --app="$2" >/dev/null 2>&1 </dev/null
+    ;;
+  list)
+    (($# == 1)) || usage
+    shopt -s nullglob
+    for file in "$APPS"/mercury-webapp-*.desktop; do
+      id=${file##*/mercury-webapp-}
+      id=${id%.desktop}
+      label=$(sed -n 's/^Name=//p' "$file" | head -n 1)
+      printf '%s\t%s\n' "${label:-$id}" "$id"
+    done
+    ;;
+  remove)
+    (($# == 2)) || usage
+    [[ $2 =~ ^[a-z0-9-]+$ ]] || usage
+    desktop=$APPS/mercury-webapp-$2.desktop
+    [[ -f $desktop ]] || { echo "No web app $2." >&2; exit 1; }
+    rm -f -- "$desktop" "$ICONS/mercury-webapp-$2.png"
+    update-desktop-database "$APPS" >/dev/null 2>&1 || true
+    echo "Removed web app $2."
+    ;;
+  *) usage ;;
+esac

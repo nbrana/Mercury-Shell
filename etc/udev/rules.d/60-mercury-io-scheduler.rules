@@ -1,0 +1,3 @@
+# Mercury (installed by install.sh step 6), from Omarchy's etc/udev/rules.d/60-omarchy-io-scheduler.rules.
+# kyber for disks: low latency for the desktop's reads while a big write runs.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", KERNEL=="nvme*|sd*|mmcblk*|vd*", ATTR{queue/scheduler}="kyber"

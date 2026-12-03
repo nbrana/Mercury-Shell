@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# mercury-system-factory-reset: return the system to how it was when Mercury was installed,
+# Omarchy's factory reset in Mercury's terms. The installer (archinstall/post-install.sh)
+# takes a baseline root snapshot at the end of the install (snapper, userdata
+# mercury=baseline, never cleaned up); the reset makes that snapshot the system that boots
+# next, through mercury-snapshot-restore. Packages installed since, and every change under /
+# (/etc included), are gone after the reboot.
+# Unlike Omarchy's, it keeps the account and /home: /home, /var/log and the package cache are
+# separate subvolumes and are not touched. To hand the machine on, reinstall instead.
+# The restore keeps the replaced system (@.pre-restore-*), so it can be undone; the restore's
+# last lines say how.
+#   (none)           show the baseline, ask, then restore it (sudo: run it in a terminal)
+#   --set-baseline   take the baseline now, for a machine installed before the installer
+#                    took one (it captures the system as it is now)
+#   --status         print the baseline's number and date; exit 1 when there is none
+#   --dry-run        say what would happen
+# Usage: mercury-system-factory-reset [--dry-run] [--set-baseline | --status]
+# Exit: 0 done (or would be), 1 failed, cancelled or no baseline, 2 usage.
+set -euo pipefail
+
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+BIN_DIR=$(dirname -- "$SELF")
+DESC="Mercury baseline (factory reset point)"
+
+usage() {
+  echo "Usage: mercury-system-factory-reset [--dry-run] [--set-baseline | --status]" >&2
+  exit 2
+}
+
+dry_run=0
+mode=reset
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    --set-baseline) [[ $mode == reset ]] || usage; mode=set ;;
+    --status) [[ $mode == reset ]] || usage; mode=status ;;
+    *) usage ;;
+  esac
+done
+
+for tool in snapper jq; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "$tool is missing: mercury-pkg-add $tool" >&2; exit 1; }
+done
+[[ $(findmnt -no FSTYPE / 2>/dev/null) == btrfs ]] || { echo "/ is not on btrfs: there are no snapshots to reset to." >&2; exit 1; }
+
+# snapper as the user when the root config allows it (ALLOW_USERS), else through sudo from a
+# terminal. Never sudo without a terminal to ask on.
+snap() {
+  if snapper -c root list --columns number >/dev/null 2>&1; then
+    snapper "$@"
+  elif [[ -t 0 ]]; then
+    sudo snapper "$@"
+  else
+    echo "snapper needs root here: run mercury-system-factory-reset in a terminal." >&2
+    return 1
+  fi
+}
+
+# "<number>\t<date>" of the newest baseline snapshot, or nothing.
+baseline() {
+  snap --jsonout -c root list --columns number,date,userdata |
+    jq -r '[.root[]? | select((.userdata.mercury // "") == "baseline")] | last
+      | select(. != null) | "\(.number)\t\(.date)"'
+}
+
+if ((dry_run)) && ! snapper -c root list --columns number >/dev/null 2>&1; then
+  echo "would look for the baseline with: sudo snapper -c root list (snapper's root config is not"
+  echo "readable as your user; post-install.sh sets ALLOW_USERS, or: sudo snapper -c root set-config ALLOW_USERS=$USER SYNC_ACL=yes)"
+  case $mode in
+    set) echo "would run: sudo snapper -c root create -d \"$DESC\" -u mercury=baseline, unless one exists" ;;
+    reset) echo "would restore it through mercury-snapshot-restore, after you type \"reset\"" ;;
+  esac
+  exit 0
+fi
+found=$(baseline) || exit 1
+
+case $mode in
+  status)
+    [[ -n $found ]] || { echo "No baseline snapshot."; exit 1; }
+    printf 'Baseline: snapshot %s, taken %s\n' "${found%%$'\t'*}" "${found#*$'\t'}"
+    exit 0
+    ;;
+  set)
+    if [[ -n $found ]]; then
+      printf 'There is a baseline already: snapshot %s, taken %s\n' "${found%%$'\t'*}" "${found#*$'\t'}"
+      exit 0
+    fi
+    if ((dry_run)); then
+      echo "would run: sudo snapper -c root create -d \"$DESC\" -u mercury=baseline"
+      exit 0
+    fi
+    snap -c root create -d "$DESC" -u mercury=baseline
+    found=$(baseline)
+    printf 'Baseline taken: snapshot %s. A factory reset returns / to this point.\n' "${found%%$'\t'*}"
+    exit 0
+    ;;
+esac
+
+if [[ -z $found ]]; then
+  echo "No baseline snapshot: this machine was installed before the installer took one." >&2
+  echo "mercury-system-factory-reset --set-baseline takes one now (of the system as it is)." >&2
+  exit 1
+fi
+number=${found%%$'\t'*}
+taken=${found#*$'\t'}
+
+cat <<EOF
+Factory reset: the system returns to snapshot $number, taken $taken.
+  Gone after the reboot: packages installed since, and every change under / (/etc too).
+  Kept: your account, /home, /var/log and the package cache.
+  The current system is kept as @.pre-restore-*, so the reset can be undone.
+EOF
+
+if ((dry_run)); then
+  exec "$BIN_DIR/mercury-snapshot-restore" --dry-run "$number"
+fi
+[[ -t 0 ]] || { echo "Run it in a terminal: it asks before changing anything." >&2; exit 1; }
+read -r -p 'Type "reset" to go on: ' answer
+[[ $answer == reset ]] || { echo "Cancelled."; exit 1; }
+exec "$BIN_DIR/mercury-snapshot-restore" "$number"

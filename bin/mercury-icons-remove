@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# mercury-icons-remove: remove an icon theme (Remove > Icons). A theme in your home
+# (~/.local/share/icons, ~/.icons) is deleted; a system theme is removed with its package
+# through mercury-pkg-drop (sudo, so run it in a terminal). Removing the theme in use puts
+# GTK back on Adwaita first.
+# Usage: mercury-icons-remove --list          themes that can be removed, one per line
+#        mercury-icons-remove [--dry-run] <icon-theme>
+# Exit: 0 removed (or would be), 1 not found or failed, 2 usage.
+set -euo pipefail
+export LC_ALL=C
+
+NAME_RE='^[A-Za-z0-9][A-Za-z0-9._+-]*$'
+SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
+BIN_DIR=$(dirname -- "$SELF")
+
+usage() {
+  echo "Usage: mercury-icons-remove --list | [--dry-run] <icon-theme>" >&2
+  exit 2
+}
+
+user_dirs=("$HOME/.local/share/icons" "$HOME/.icons")
+
+# Where a theme lives: "user <dir>" or "pkg <package>", or nothing.
+locate() {
+  local name=$1 base dir pkg data_dirs data
+  for base in "${user_dirs[@]}"; do
+    dir="$base/$name"
+    [[ -d $dir && ! -L $dir ]] && { echo "user $dir"; return; }
+  done
+  IFS=: read -r -a data_dirs <<<"${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  for data in "${data_dirs[@]}"; do
+    dir="$data/icons/$name"
+    [[ -d $dir ]] || continue
+    if pkg=$(pacman -Qqo "$dir/index.theme" 2>/dev/null); then
+      echo "pkg $pkg"
+      return
+    fi
+  done
+}
+
+list() {
+  local name
+  while IFS= read -r name; do
+    # Adwaita is the fallback every GTK app needs: never offer it.
+    [[ $name == Adwaita ]] && continue
+    [[ -n $(locate "$name") ]] && echo "$name"
+  done < <("$BIN_DIR/mercury-icons-list")
+}
+
+dry_run=0
+name=""
+for arg in "$@"; do
+  case "$arg" in
+    --list) (($# == 1)) || usage; list; exit 0 ;;
+    --dry-run) dry_run=1 ;;
+    -*) usage ;;
+    *) [[ -z $name ]] || usage; name=$arg ;;
+  esac
+done
+[[ -n $name && $name =~ $NAME_RE && $name != Adwaita ]] || usage
+
+where=$(locate "$name")
+if [[ -z $where ]]; then
+  echo "Icon theme '$name' is not installed, or its package is unknown." >&2
+  exit 1
+fi
+kind=${where%% *}
+target=${where#* }
+
+current=""
+command -v gsettings >/dev/null 2>&1 && current=$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null | tr -d "'") || true
+
+if ((dry_run)); then
+  [[ $current == "$name" ]] && echo "would set the icon theme to Adwaita"
+  if [[ $kind == user ]]; then echo "would delete $target"; else echo "would run: mercury-pkg-drop $target"; fi
+  exit 0
+fi
+
+if [[ $current == "$name" ]]; then
+  "$BIN_DIR/mercury-icons-set" Adwaita 2>/dev/null || gsettings set org.gnome.desktop.interface icon-theme Adwaita
+fi
+
+if [[ $kind == user ]]; then
+  # locate() only returns <user dir>/<name> with a checked name, never a link.
+  rm -rf -- "$target"
+  echo "Removed $target"
+else
+  "$BIN_DIR/mercury-pkg-drop" "$target"
+fi
