@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Pick a bundled theme and apply it (mercury-theme-set). Mercury's themes are the ones
+# mercury-theme-list prints: the repo's themes/ and ~/.config/mercury/themes/.
+# Interactive: a picker (mercury-pick) opens in the menu. Run it in a terminal from the shell too.
+# Usage: mercury-install-theme [--dry-run]
+# Exit: 0 applied (or would be), 1 nothing picked or failed, 2 usage.
+set -euo pipefail
+
+dry_run=0
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry_run=1 ;;
+  *) echo "Usage: mercury-install-theme [--dry-run]" >&2; exit 2 ;;
+esac
+
+mapfile -t themes < <(mercury-theme-list)
+if (( ${#themes[@]} == 0 )); then
+  echo "No themes found." >&2
+  exit 1
+fi
+
+if (( dry_run )); then
+  echo "Themes: ${themes[*]}"
+  echo "would pick one with mercury-pick and run: mercury-theme-set <theme>"
+  exit 0
+fi
+
+choice=$(mercury-pick "Theme" "${themes[@]}") || exit 1
+mercury-theme-set "$choice"

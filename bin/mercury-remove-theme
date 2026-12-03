@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Remove a theme that is in your own theme folder (~/.config/mercury/themes/). The bundled themes
+# in the repository are not removed. A removed theme can be copied back from the repo (Update >
+# Extras > Themes).
+#   mercury-remove-theme --list             your themes, one per line (the menu's list)
+#   mercury-remove-theme [--dry-run] [--yes] <name>
+# Exit: 0 removed (or would be), 1 not found or cancelled, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-remove-theme --list" >&2
+  echo "       mercury-remove-theme [--dry-run] [--yes] <name>" >&2
+  exit 2
+}
+
+themes_dir=$HOME/.config/mercury/themes
+dry_run=0
+assume_yes=0
+list=0
+name=""
+for arg in "$@"; do
+  case "$arg" in
+    --list) list=1 ;;
+    --dry-run) dry_run=1 ;;
+    --yes) assume_yes=1 ;;
+    -*) usage ;;
+    *) name=$arg ;;
+  esac
+done
+
+if (( list )); then
+  [[ -d $themes_dir ]] || exit 0
+  for d in "$themes_dir"/*/; do
+    [[ -d $d ]] && basename -- "$d"
+  done
+  exit 0
+fi
+
+[[ -n $name ]] || usage
+[[ $name != */* && $name != . && $name != .. ]] || { echo "Invalid theme name: $name" >&2; exit 2; }
+target=$themes_dir/$name
+[[ -d $target ]] || { echo "No such theme in $themes_dir: $name" >&2; exit 1; }
+
+if (( dry_run )); then
+  echo "would remove $target"
+  exit 0
+fi
+
+if (( ! assume_yes )); then
+  if [[ ! -t 0 ]]; then
+    echo "No terminal to confirm on. Pass --yes to remove without asking." >&2
+    exit 1
+  fi
+  read -r -p "Remove theme $name? [y/N] " answer
+  [[ ${answer,,} == y || ${answer,,} == yes ]] || { echo "Cancelled."; exit 1; }
+fi
+
+rm -rf -- "$target"
+echo "Removed $name."

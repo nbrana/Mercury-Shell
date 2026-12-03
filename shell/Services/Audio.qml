@@ -87,8 +87,8 @@ Singleton {
 
   function nodeFor(row) {
     if (!row) return null
-    for (var i = 0; i < root.nodes.length; i++) {
-      var n = root.nodes[i]
+    for (let i = 0; i < root.nodes.length; i++) {
+      let n = root.nodes[i]
       if (n && n.id === row.id && String(n.name || "") === row.name) return n
     }
     return null
@@ -133,8 +133,8 @@ Singleton {
   readonly property var volumeSink: {
     if (root.volumeSinkName === "" || !root.sink) return root.sink
     if (root.volumeSinkName === String(root.sink.name)) return root.sink
-    for (var i = 0; i < root.candidateSinks.length; i++) {
-      var n = root.candidateSinks[i]
+    for (let i = 0; i < root.candidateSinks.length; i++) {
+      let n = root.candidateSinks[i]
       if (String(n.name) === root.volumeSinkName && n.audio) return n
     }
     return root.sink

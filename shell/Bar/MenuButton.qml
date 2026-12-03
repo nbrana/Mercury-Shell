@@ -1,9 +1,10 @@
+// The menu button at the left of the bar (Omarchy's menu widget). Left click toggles
+// the launcher (Menu.qml's toggle()); right click opens a new terminal.
+
 import QtQuick
 import qs.Commons
 import "Glyphs.js" as Glyphs
 
-// The menu button at the left of the bar (Omarchy's menu widget). Left click toggles
-// the launcher (Menu.qml's toggle()); right click opens a new terminal.
 StatusButton {
   id: root
 

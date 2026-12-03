@@ -303,13 +303,13 @@ PanelWindow {
     }
 
     if (leaves.procs.length > 0) {
-      var args = []
+      let args = []
       leaves.procs.forEach(function(p, i) {
         args.push(String(i), String(p.argv.length))
         args = args.concat(p.argv)
       })
       // Each leaf: an index, its argv length, then its argv. Prints "index<TAB>0|1".
-      var script = 'while (($#)); do i=$1; n=$2; shift 2; argv=("${@:1:n}"); shift "$n"; '
+      let script = 'while (($#)); do i=$1; n=$2; shift 2; argv=("${@:1:n}"); shift "$n"; '
         + '( if timeout 3 "${argv[@]}" >/dev/null 2>&1 </dev/null; then printf "%s\\t1\\n" "$i"; '
         + 'else printf "%s\\t0\\n" "$i"; fi ) & done; wait'
       Util.capture(["bash", "-c", script, "bash"].concat(args), function(out) {
@@ -342,7 +342,7 @@ PanelWindow {
   // Answers the conditions QML can answer itself. Returns null for any other leaf.
   function nativeLeaf(c) {
     if (typeof c.config === "string") {
-      var fallback = c["default"] !== undefined ? c["default"] : null
+      let fallback = c["default"] !== undefined ? c["default"] : null
       return Tree.compare(Config.get(c.config, fallback), c)
     }
     if (typeof c.bar === "string") return Tree.compare(barSetting(c.bar, c["default"]), c)
@@ -354,7 +354,7 @@ PanelWindow {
         case "dnd": return Notifier.dnd === true
         case "reminders": return ReminderStore.count > 0
         case "bar-vertical": {
-          var pos = Config.get("bar.position", "top")
+          let pos = Config.get("bar.position", "top")
           return pos === "left" || pos === "right"
         }
         default: return false
@@ -371,11 +371,11 @@ PanelWindow {
     var id = path.slice(0, dot)
     var key = path.slice(dot + 1)
     var layout = Config.get("bar.layout", {})
-    for (var section in layout) {
-      var list = layout[section]
+    for (let section in layout) {
+      let list = layout[section]
       if (!Array.isArray(list)) continue
-      for (var i = 0; i < list.length; i++) {
-        var e = list[i]
+      for (let i = 0; i < list.length; i++) {
+        let e = list[i]
         if (e && typeof e === "object" && e.id === id && e[key] !== undefined) return e[key]
       }
     }
@@ -409,7 +409,7 @@ PanelWindow {
   // The node a row stands for while Alt is held, or the node itself.
   function effectiveNode(node, ctx) {
     if (altHeld && node.alt && tree.nodes[node.alt]) {
-      var alt = tree.nodes[node.alt]
+      let alt = tree.nodes[node.alt]
       if (Tree.evaluate(alt.when, ctx) !== false) return alt
     }
     return node
@@ -435,7 +435,7 @@ PanelWindow {
       rows = filterRows(baseRows, q).map(function(r) {
         if (v.kind !== "pick" || !v.multi) return r
         var copy = {}
-        for (var k in r) copy[k] = r[k]
+        for (let k in r) copy[k] = r[k]
         copy.marked = root.marked[r.value] === true
         return copy
       })
@@ -467,16 +467,16 @@ PanelWindow {
         refreshRows(false)
       })
     } else if (v.kind === "list") {
-      var node = v.node
-      var cached = listCache[node.id]
+      let node = v.node
+      let cached = listCache[node.id]
       if (cached && !node.volatile) {
         baseRows = cached
         refreshRows(false)
         return
       }
-      var listed = null
-      var current = node.current ? null : ""
-      var finish = function() {
+      let listed = null
+      let current = node.current ? null : ""
+      let finish = function() {
         if (view !== v || listed === null || current === null) return
         var rowsOut = lines(listed).map(function(l) { return root.choiceRow(l, current) })
         var cache = root.listCache
@@ -586,7 +586,7 @@ PanelWindow {
     var v = view
     if (v.kind === "tree") {
       if (v.id === "") return "Menu"
-      var n = tree.nodes[v.id]
+      let n = tree.nodes[v.id]
       return n && n.title ? n.title : Tree.pathLabel(tree, v.id)
     }
     if (v.kind === "apps" || v.kind === "grid") return "Apps"
@@ -654,7 +654,7 @@ PanelWindow {
       Apps.launch(row.entry)
     } else if (view.kind === "pick") {
       if (view.multi) {
-        var chosen = Object.keys(marked)
+        let chosen = Object.keys(marked)
         finishPick(true, chosen.length > 0 ? chosen : [row.value])
       } else {
         finishPick(true, [row.value])
@@ -673,7 +673,7 @@ PanelWindow {
     var row = rows[selected]
     if (!row) return
     var next = {}
-    for (var k in marked) next[k] = true
+    for (let k in marked) next[k] = true
     if (next[row.value]) delete next[row.value]
     else next[row.value] = true
     marked = next

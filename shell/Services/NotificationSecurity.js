@@ -140,8 +140,30 @@ function localImageUrl(path) {
   return text ? "file://" + text.split("/").map(encodeURIComponent).join("/") : ""
 }
 
+// Trust. Any session-bus client can send a notification, so the hints that run
+// something (mercury-exec-argv, mercury-actions) and the Do Not Disturb bypass for
+// Mercury's own toasts are honoured only with a token. bin/mercury-notify sends
+// mercury-trust = the token from ~/.local/state/mercury/notifications/trust (mode
+// 0600). A browser or a sandboxed app cannot read that file, so it cannot present
+// the token. Residual risk: any process running as the same user can read the file,
+// so this is a guard against spoofing by apps, not against code already running as you.
+var TRUST_HINT = "mercury-trust"
+var TRUST_TOKEN = /^[0-9a-f]{32}$/
+
+function trustToken(text) {
+  var t = String(text === undefined || text === null ? "" : text).trim()
+  return TRUST_TOKEN.test(t) ? t : ""
+}
+
+function trusted(hints, token) {
+  if (!hints || !token) return false
+  var presented = hints[TRUST_HINT]
+  return presented !== undefined && String(presented) === token
+}
+
 // A hint from Mercury's sender, or the same hint under Omarchy's prefix so that
-// scripts written for omarchy-notification-send keep their buttons.
+// scripts written for omarchy-notification-send keep their glyph and sticky hints.
+// Exec hints need trust (see trusted()); Omarchy senders do not carry the token.
 function hint(hints, name) {
   if (!hints) return undefined
   var own = hints["mercury-" + name]

@@ -1,11 +1,12 @@
-import QtQuick
-import qs.Commons
-import "Glyphs.js" as Glyphs
-
 // Dropbox chip (Omarchy's Dropbox widget). Shown only when dropbox-cli is installed
 // (Install > Service adds it) and the panel (id "dropbox", panels/DropboxPanel.qml, built
 // by the panels-net area) loaded and does not report `available: false`. Left click opens
 // the panel. The glyph dims while the panel reports `active: false` (daemon not running).
+
+import QtQuick
+import qs.Commons
+import "Glyphs.js" as Glyphs
+
 StatusButton {
   id: root
 

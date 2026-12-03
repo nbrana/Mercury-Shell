@@ -1,7 +1,3 @@
-import QtQuick
-import Quickshell.Io
-import qs.Commons
-
 // A custom command module: { "id": "x", "type": "command", "exec": "...", ... } in
 // bar.layout (an entry with `exec` and no type works too). Waybar-style.
 // Settings:
@@ -21,6 +17,11 @@ import qs.Commons
 // { "text", "tooltip", "class", "alt", "percentage" }. `class` urgent|critical paints
 // the urgent colour, warning the warning colour, good|success the success colour,
 // muted|inactive|disabled the muted colour. Empty text hides the module.
+
+import QtQuick
+import Quickshell.Io
+import qs.Commons
+
 StatusButton {
   id: root
 
@@ -51,7 +52,7 @@ StatusButton {
       tip = String(json.tooltip || "")
       cls = Array.isArray(json["class"]) ? json["class"].join(" ") : String(json["class"] || "")
     } else {
-      var lines = raw.split("\n")
+      let lines = raw.split("\n")
       text = lines[0] || ""
       tip = lines.slice(1).join("\n")
     }

@@ -1,44 +1,82 @@
 #!/usr/bin/env bash
-# Restore the root filesystem to the snapshot you booted into (Limine). Wraps omarchy-snapshot restore.
-# Usage: mercury-snapshot-restore [--dry-run] [--yes]
-# /home and ~/.config are not restored. Boot a snapshot from the Limine menu first.
+# Roll the root filesystem back to a snapper snapshot (snapper rollback), then offer a reboot so
+# the rolled-back system is the one that boots. /home and ~/.config are not part of the root
+# config, so they keep their current state. Native replacement for omarchy-snapshot restore.
+# Usage: mercury-snapshot-restore [--dry-run] [--yes] <number>
+#        mercury-snapshot-restore --booted    exit 0 when the system booted from a snapshot
+#        mercury-snapshot-restore [--dry-run] [--yes]   restore the snapshot booted from
+# Exit: 0 done (or would be, or --booted matched), 1 failed or cancelled or no match, 2 usage.
 set -euo pipefail
 
 usage() {
-  echo "Usage: mercury-snapshot-restore [--dry-run] [--yes]" >&2
+  echo "Usage: mercury-snapshot-restore [--dry-run] [--yes] [<number>]" >&2
+  echo "       mercury-snapshot-restore --booted" >&2
   exit 2
 }
 
 dry_run=0
 assume_yes=0
+booted_only=0
+number=""
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry_run=1 ;;
     --yes) assume_yes=1 ;;
-    *) usage ;;
+    --booted) booted_only=1 ;;
+    -h | --help) usage ;;
+    -*) usage ;;
+    *)
+      [[ -z $number && $arg =~ ^[0-9]+$ ]] || usage
+      number=$arg
+      ;;
   esac
 done
 
-if ! command -v omarchy-snapshot >/dev/null 2>&1 || ! command -v limine-snapper-restore >/dev/null 2>&1; then
-  echo "Restore needs omarchy-snapshot and limine-snapper-restore (package limine-snapper-sync)." >&2
+# Snapshot number the system booted from, from the root subvolume in the kernel command line
+# (snapper names them .snapshots/<n>/snapshot). Prints nothing when the system is not on one.
+booted_snapshot() {
+  grep -o '\.snapshots/[0-9]\+/snapshot' /proc/cmdline 2>/dev/null | head -1 | grep -o '[0-9]\+' || true
+}
+
+if (( booted_only )); then
+  [[ -n $(booted_snapshot) ]]
+  exit $?
+fi
+
+if [[ -z $number ]]; then
+  number=$(booted_snapshot)
+  if [[ -z $number ]]; then
+    echo "Pick a snapshot number: mercury-snapshot-restore <number> (see mercury-snapshot-list)" >&2
+    exit 2
+  fi
+fi
+
+if ! command -v snapper >/dev/null 2>&1; then
+  echo "snapper is missing. Install it: mercury-pkg-add snapper" >&2
   exit 1
 fi
 
 if (( dry_run )); then
-  echo "would run: omarchy-snapshot restore (which runs: sudo limine-snapper-restore)"
+  echo "would run: sudo snapper -c root rollback $number"
+  echo "then: reboot (the rolled-back system boots next)"
   exit 0
 fi
 
-echo "This makes the snapshot you are booted into the system at the next restart."
-echo "Your home directory and ~/.config are kept. Changes after the snapshot are lost."
-
 if (( ! assume_yes )); then
   if [[ ! -t 0 ]]; then
-    echo "No terminal to confirm on. Pass --yes to run without asking." >&2
+    echo "No terminal to confirm on. Pass --yes to roll back without asking." >&2
     exit 1
   fi
-  read -r -p "Type 'restore' to continue: " answer
-  [[ $answer == restore ]] || { echo "Cancelled."; exit 0; }
+  echo "This rolls the root filesystem back to snapshot #$number. /home is kept."
+  read -r -p "Roll back to #$number? [y/N] " answer
+  [[ ${answer,,} == y || ${answer,,} == yes ]] || { echo "Cancelled."; exit 1; }
 fi
 
-omarchy-snapshot restore
+sudo snapper -c root rollback "$number"
+echo "Rolled back to snapshot #$number."
+if (( ! assume_yes )) && [[ -t 0 ]]; then
+  read -r -p "Reboot now? [y/N] " answer
+  [[ ${answer,,} == y || ${answer,,} == yes ]] && systemctl reboot
+else
+  echo "Reboot to finish: systemctl reboot"
+fi

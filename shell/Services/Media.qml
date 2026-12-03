@@ -33,8 +33,8 @@ Singleton {
   readonly property var nodes: Pipewire.nodes ? Pipewire.nodes.values : []
   readonly property var playbackStreams: {
     var list = []
-    for (var i = 0; i < root.nodes.length; i++) {
-      var n = root.nodes[i]
+    for (let i = 0; i < root.nodes.length; i++) {
+      let n = root.nodes[i]
       if (n && n.isStream && root.isPlaybackStream(n) && n.audio) list.push(n)
     }
     return list
@@ -126,8 +126,8 @@ Singleton {
   function playerHasPlaybackStream(player) {
     var key = root.streamLabelKey(root.playerAppLabel(player))
     if (!key) return false
-    for (var i = 0; i < root.playbackStreams.length; i++) {
-      var streamKey = root.streamLabelKey(root.rawStreamLabel(root.playbackStreams[i]))
+    for (let i = 0; i < root.playbackStreams.length; i++) {
+      let streamKey = root.streamLabelKey(root.rawStreamLabel(root.playbackStreams[i]))
       if (!streamKey) continue
       if (streamKey === key || streamKey.indexOf(key) !== -1 || key.indexOf(streamKey) !== -1) return true
     }
@@ -146,7 +146,7 @@ Singleton {
 
   function playerForKey(key) {
     if (!key) return null
-    for (var i = 0; i < root.players.length; i++) {
+    for (let i = 0; i < root.players.length; i++) {
       if (root.playerKey(root.players[i]) === key) return root.players[i]
     }
     return null
@@ -165,9 +165,9 @@ Singleton {
     var next = {}
     var alive = {}
     var serial = root.playSerial
-    for (var i = 0; i < root.players.length; i++) {
-      var p = root.players[i]
-      var key = root.playerKey(p)
+    for (let i = 0; i < root.players.length; i++) {
+      let p = root.players[i]
+      let key = root.playerKey(p)
       if (!key) continue
       alive[key] = true
       if (!p.isPlaying) continue
@@ -189,7 +189,7 @@ Singleton {
       if (!!a.isPlaying !== !!b.isPlaying) return a.isPlaying ? -1 : 1
       if (root.isProxyPlayer(a) !== root.isProxyPlayer(b)) return root.isProxyPlayer(a) ? 1 : -1
       if (a.isPlaying && b.isPlaying) {
-        var delta = root.playerOrder(a, 1000) - root.playerOrder(b, 1000)
+        let delta = root.playerOrder(a, 1000) - root.playerOrder(b, 1000)
         if (delta !== 0) return delta
       }
       return root.labelFor(a).localeCompare(root.labelFor(b))
@@ -211,11 +211,11 @@ Singleton {
     var oldestOrder = 0
     var proxy = null
     var proxyOrder = 0
-    for (var i = 0; i < root.players.length; i++) {
-      var p = root.players[i]
+    for (let i = 0; i < root.players.length; i++) {
+      let p = root.players[i]
       if (!p || !p.isPlaying) continue
       if (requireStream && !root.playerHasPlaybackStream(p)) continue
-      var order = root.playerOrder(p, i + 1000)
+      let order = root.playerOrder(p, i + 1000)
       if (!root.isProxyPlayer(p)) {
         if (!oldest || order < oldestOrder) {
           oldest = p
@@ -233,24 +233,24 @@ Singleton {
   // one that can be controlled, then any with a name. The user's pick wins its bucket.
   function idlePlayer(preferred) {
     var slots = {}
-    for (var i = 0; i < root.players.length; i++) {
-      var p = root.players[i]
+    for (let i = 0; i < root.players.length; i++) {
+      let p = root.players[i]
       if (!p) continue
-      var bucket = root.playerHasPlaybackStream(p) ? "stream"
+      let bucket = root.playerHasPlaybackStream(p) ? "stream"
         : root.hasTrackMetadata(p) ? "track"
         : root.playerCanControl(p) ? "controllable"
         : root.hasMetadata(p) ? "identity"
         : ""
       if (!bucket) continue
-      var slot = bucket + (root.isProxyPlayer(p) ? "Proxy" : "Player")
+      let slot = bucket + (root.isProxyPlayer(p) ? "Proxy" : "Player")
       if (!slots[slot] || (!root.hasShownTrack(slots[slot]) && root.hasShownTrack(p))) slots[slot] = p
     }
     var streamPreferred = preferred && root.playerHasPlaybackStream(preferred) ? preferred : null
     var candidates = [streamPreferred, slots.streamPlayer, slots.streamProxy, preferred, slots.trackPlayer,
       slots.trackProxy, slots.controllablePlayer, slots.controllableProxy, slots.identityPlayer, slots.identityProxy]
     var fallback = null
-    for (var j = 0; j < candidates.length; j++) {
-      var c = candidates[j]
+    for (let j = 0; j < candidates.length; j++) {
+      let c = candidates[j]
       if (!c) continue
       if (c === preferred || root.hasShownTrack(c)) return c
       if (!fallback) fallback = c
@@ -260,8 +260,8 @@ Singleton {
 
   function selectActivePlayer() {
     var preferred = null
-    for (var i = 0; i < root.players.length; i++) {
-      var p = root.players[i]
+    for (let i = 0; i < root.players.length; i++) {
+      let p = root.players[i]
       if (p && root.preferredPlayerKey && root.playerKey(p) === root.preferredPlayerKey && root.hasMetadata(p)) preferred = p
     }
     if (preferred && preferred.isPlaying) return preferred
@@ -279,11 +279,11 @@ Singleton {
 
   function playerForAction(action) {
     if (action === "pause" || action === "playPause") {
-      var oldest = root.oldestPlayingPlayer(true) || root.oldestPlayingPlayer(false)
+      let oldest = root.oldestPlayingPlayer(true) || root.oldestPlayingPlayer(false)
       if (oldest) return oldest
     }
     if (root.canHandleAction(root.activePlayer, action)) return root.activePlayer
-    for (var i = 0; i < root.sourcePlayers.length; i++) {
+    for (let i = 0; i < root.sourcePlayers.length; i++) {
       if (root.canHandleAction(root.sourcePlayers[i], action)) return root.sourcePlayers[i]
     }
     return root.activePlayer
@@ -337,7 +337,7 @@ Singleton {
         handled = true
       }
     } else if (action === "playPause") {
-      var wasPlaying = player.isPlaying
+      let wasPlaying = player.isPlaying
       label = wasPlaying ? "Pause" : "Play"
       icon = wasPlaying ? "media-pause" : "media-play"
       if (wasPlaying && player.canPause) {
@@ -371,7 +371,7 @@ Singleton {
     if (!list || list.length === 0) return false
     var activeKey = root.playerKey(root.activePlayer)
     var index = 0
-    for (var i = 0; i < list.length; i++) {
+    for (let i = 0; i < list.length; i++) {
       if (root.playerKey(list[i]) === activeKey) {
         index = i
         break

@@ -32,7 +32,7 @@ Singleton {
   property var job: null
 
   function find(id) {
-    for (var i = 0; i < root.entries.length; i++)
+    for (let i = 0; i < root.entries.length; i++)
       if (root.entries[i].id === String(id)) return root.entries[i]
     return null
   }
@@ -40,11 +40,11 @@ Singleton {
   function parse(text) {
     var rows = []
     var lines = String(text || "").split("\n")
-    for (var i = 0; i < lines.length; i++) {
-      var tab = lines[i].indexOf("\t")
+    for (let i = 0; i < lines.length; i++) {
+      let tab = lines[i].indexOf("\t")
       if (tab <= 0) continue
-      var preview = lines[i].slice(tab + 1)
-      var binary = preview.match(/^\[\[ binary data .*?\b(png|jpe?g|webp|gif|bmp|tiff?|svg)\b/i)
+      let preview = lines[i].slice(tab + 1)
+      let binary = preview.match(/^\[\[ binary data .*?\b(png|jpe?g|webp|gif|bmp|tiff?|svg)\b/i)
       rows.push({ id: lines[i].slice(0, tab), preview: preview, raw: lines[i], image: binary ? binary[1].toLowerCase() : "" })
     }
     return rows

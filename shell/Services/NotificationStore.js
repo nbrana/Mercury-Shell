@@ -11,7 +11,7 @@ var QSIMAGE = /^image:\/\/qsimage\/[0-9]+\/[0-9]+$/
 
 // Everything a card draws and a history entry needs, read defensively from an
 // arbitrary sender.
-function snapshot(n, key, urgencyEnum) {
+function snapshot(n, key, urgencyEnum, trustToken) {
   var expire = Number(n.expireTimeout || 0)
   if (!isFinite(expire) || expire < 0) expire = 0
   // `-i some-icon` arrives as image "image://icon/some-icon": a theme name to
@@ -36,8 +36,10 @@ function snapshot(n, key, urgencyEnum) {
   var id = Markup.identify(raw)
   var found = Detect.scan(id.summary, id.body)
   // The hint may arrive as a list, which normalise() would read as no string.
-  var argv = Security.parseExecArgv(Security.hint(hints, "exec-argv"))
-  var actions = Security.parseExecActions(Security.hint(hints, "actions"))
+  // Click commands run only for a sender that presents the trust token.
+  var trust = Security.trusted(hints, trustToken)
+  var argv = trust ? Security.parseExecArgv(Security.hint(hints, "exec-argv")) : null
+  var actions = trust ? Security.parseExecActions(Security.hint(hints, "actions")) : null
   return normalise({
     key: key,
     originalId: n.id || 0,
@@ -47,6 +49,7 @@ function snapshot(n, key, urgencyEnum) {
     execActions: actions ? JSON.stringify(actions) : "",
     glyph: Security.hint(hints, "glyph"),
     transient: hints["transient"] === true || hints["transient"] === 1,
+    trusted: trust,
     // mercury-notify --sticky: news you'd come back for, like an agent ready,
     // waits like a critical one without its alarm.
     sticky: Security.hint(hints, "sticky") === true || Security.hint(hints, "sticky") === 1,
@@ -70,7 +73,7 @@ function snapshot(n, key, urgencyEnum) {
 }
 
 // The fields an in-place update (replaces_id) must write through to the row.
-var ROLES = ["originalId", "senderPid", "execArgv", "execActions", "glyph", "transient", "sticky", "app", "appIcon", "summary", "body", "rawBody", "bodyRich",
+var ROLES = ["originalId", "senderPid", "execArgv", "execActions", "glyph", "transient", "trusted", "sticky", "app", "appIcon", "summary", "body", "rawBody", "bodyRich",
              "bodyLine", "source", "groupKey", "image", "urgency",
              "expireTimeout", "duration", "ts",
              "code", "codes", "link"]
@@ -90,7 +93,7 @@ function applyTo(model, index, row) {
 // its text but opens a different file. The image does not: Chromium hands each
 // copy its own temporary file. Past the window, the same words are a second
 // message ("ok", an hour later), not a copy.
-var DUPLICATE_ROLES = ["app", "source", "summary", "body", "execArgv", "execActions"]
+var DUPLICATE_ROLES = ["app", "source", "summary", "body", "execArgv", "execActions", "trusted"]
 var DUPLICATE_WINDOW = 2
 
 function isDuplicate(row, shown) {
@@ -108,7 +111,7 @@ var RESTORE_GRACE = 20000
 // from the first row it sees and silently drops keys that row lacked, so every
 // row goes through normalise() and carries every field.
 var SHAPE = {
-  key: "", originalId: 0, senderPid: 0, execArgv: "", execActions: "", glyph: "", transient: false, sticky: false, app: "", appIcon: "", summary: "", body: "",
+  key: "", originalId: 0, senderPid: 0, execArgv: "", execActions: "", glyph: "", transient: false, trusted: false, sticky: false, app: "", appIcon: "", summary: "", body: "",
   bodyRich: "", bodyLine: "", rawBody: "", source: "", groupKey: "", image: "",
   code: "", codes: "", link: "",
   urgency: 1, expireTimeout: 0, duration: 0, ts: 0,

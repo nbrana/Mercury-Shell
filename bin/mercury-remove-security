@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# Undo a security setting that Mercury's Setup menu turned on. Each step needs root, so run it in
+# a terminal (the menu row does). Every system file that is changed is backed up first, with a
+# .mercury-bak-<time> suffix in the same directory.
+#   fingerprint      remove pam_fprintd lines from the PAM files (sudo, polkit)
+#   fido2            remove pam_u2f lines from the PAM files
+#   sshd             disable and stop sshd
+#   sudoless-docker  remove your user from the docker group
+# Usage: mercury-remove-security [--dry-run] [--yes] fingerprint|fido2|sshd|sudoless-docker
+# Exit: 0 done (or would be), 1 failed or cancelled, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-remove-security [--dry-run] [--yes] fingerprint|fido2|sshd|sudoless-docker" >&2
+  exit 2
+}
+
+dry_run=0
+assume_yes=0
+what=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    --yes) assume_yes=1 ;;
+    fingerprint | fido2 | sshd | sudoless-docker) what=$arg ;;
+    *) usage ;;
+  esac
+done
+[[ -n $what ]] || usage
+
+stamp=$(date +%Y%m%d-%H%M%S)
+
+# PAM files that Mercury's fingerprint or FIDO2 setup may have touched.
+pam_files=()
+for f in /etc/pam.d/sudo /etc/pam.d/polkit-1 /etc/pam.d/system-local-login /etc/pam.d/login; do
+  [[ -f $f ]] && pam_files+=("$f")
+done
+
+# Lines of the PAM files that contain the given module.
+pam_hits() {
+  local module=$1 f
+  for f in "${pam_files[@]}"; do
+    grep -q -- "$module" "$f" 2>/dev/null && echo "$f"
+  done
+  return 0
+}
+
+remove_pam_module() {
+  local module=$1 f
+  local hits
+  hits=$(pam_hits "$module")
+  if [[ -z $hits ]]; then
+    echo "No $module lines in the PAM files. Nothing to remove."
+    return 0
+  fi
+  while IFS= read -r f; do
+    if (( dry_run )); then
+      echo "would back up $f and remove its $module lines"
+    else
+      sudo cp -- "$f" "$f.mercury-bak-$stamp"
+      sudo sed -i "/$module/d" -- "$f"
+      echo "Removed $module from $f (backup: $f.mercury-bak-$stamp)"
+    fi
+  done <<<"$hits"
+}
+
+confirm() {
+  (( assume_yes || dry_run )) && return 0
+  if [[ ! -t 0 ]]; then
+    echo "No terminal to confirm on. Pass --yes to continue." >&2
+    return 1
+  fi
+  read -r -p "Remove the $what setting? [y/N] " answer
+  [[ ${answer,,} == y || ${answer,,} == yes ]]
+}
+
+confirm || { echo "Cancelled."; exit 1; }
+
+case $what in
+  fingerprint) remove_pam_module pam_fprintd ;;
+  fido2) remove_pam_module pam_u2f ;;
+  sshd)
+    if (( dry_run )); then
+      echo "would run: sudo systemctl disable --now sshd"
+    else
+      sudo systemctl disable --now sshd
+    fi
+    ;;
+  sudoless-docker)
+    if (( dry_run )); then
+      echo "would run: sudo gpasswd -d $USER docker"
+    else
+      sudo gpasswd -d "$USER" docker
+      echo "Log out and back in for the change to apply."
+    fi
+    ;;
+esac

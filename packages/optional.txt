@@ -15,6 +15,15 @@ fprintd                 # fingerprint enrolment and sudo/lock fingerprint checks
 pam-u2f                 # pamu2fcfg: security key enrolment
 libfido2                # fido2-token: security key status
 
+# Menu apps and tools (Super+Shift+F files, calculator, Super+Shift+O notes)
+nautilus                # file manager (Super+Shift+F and the files launcher)
+gnome-calculator        # calculator (the calculator launcher)
+obsidian                # notes (Super+Shift+O)
+ollama                  # local models for the agents panel (mercury-agent model start)
+
+# Firmware updates (Update > Firmware in the menu, and the update-run check)
+fwupd                   # fwupdmgr: firmware status and updates
+
 # Dotfiles (dotfiles/) and the menu's terminal tools
 neovim
 starship

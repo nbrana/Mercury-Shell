@@ -61,7 +61,7 @@ Singleton {
   function apply(name, on) {
     if (root.isOn(name) === on) return
     var next = {}
-    for (var key in root.states) next[key] = root.states[key]
+    for (let key in root.states) next[key] = root.states[key]
     if (on) next[name] = true
     else delete next[name]
     root.states = next
@@ -75,8 +75,8 @@ Singleton {
   function readScan(text) {
     var seen = {}
     var lines = String(text).split("\n")
-    for (var i = 0; i < lines.length; i++) {
-      var name = lines[i].trim()
+    for (let i = 0; i < lines.length; i++) {
+      let name = lines[i].trim()
       if (name !== "" && root.validName(name)) seen[name] = true
     }
     var key

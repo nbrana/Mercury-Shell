@@ -46,7 +46,7 @@ PanelPopup {
   })
   readonly property var currentMullvad: {
     var list = Tailscale.mullvadRegions
-    for (var i = 0; i < list.length; i++) if (list[i].ip === Tailscale.exitNodeIp) return list[i]
+    for (let i = 0; i < list.length; i++) if (list[i].ip === Tailscale.exitNodeIp) return list[i]
     return null
   }
 

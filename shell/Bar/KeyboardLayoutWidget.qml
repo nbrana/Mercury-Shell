@@ -1,8 +1,3 @@
-import QtQuick
-import Quickshell.Io
-import qs.Commons
-import qs.Services
-
 // Keyboard layout chip (Omarchy's keyboard-layout widget, on niri). Shows the active
 // layout as a short code ("US", "DE"), and only when niri has more than one layout, so
 // a single-layout seat never sees it. Left click and wheel down switch to the next
@@ -10,6 +5,12 @@ import qs.Services
 // tooltip has the full layout name. Codes come from xkb's evdev.lst (description ->
 // layout name); a description not found there falls back to its first word.
 // Layouts are configured in niri's input block (Setup menu: ~/.config/mercury/niri/input.kdl).
+
+import QtQuick
+import Quickshell.Io
+import qs.Commons
+import qs.Services
+
 StatusButton {
   id: root
 
@@ -32,18 +33,18 @@ StatusButton {
     var out = {}
     var section = ""
     var lines = String(text || "").split("\n")
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i]
-      var head = line.match(/^!\s*(\w+)/)
+    for (let i = 0; i < lines.length; i++) {
+      let line = lines[i]
+      let head = line.match(/^!\s*(\w+)/)
       if (head) {
         section = head[1]
         continue
       }
-      var m = line.match(/^\s+(\S+)\s+(.+)$/)
+      let m = line.match(/^\s+(\S+)\s+(.+)$/)
       if (!m) continue
       if (section === "layout") out[m[2].trim()] = m[1]
       else if (section === "variant") {
-        var v = m[2].match(/^([^:]+):\s*(.+)$/)
+        let v = m[2].match(/^([^:]+):\s*(.+)$/)
         if (v && out[v[2].trim()] === undefined) out[v[2].trim()] = v[1]
       }
     }

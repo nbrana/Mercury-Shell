@@ -31,7 +31,7 @@ Singleton {
     root.capture(["sh", "-c", "command -v -- \"$1\"", "sh", String(name)], function(out, code) {
       var found = code === 0 && out.trim() !== ""
       var next = {}
-      for (var key in root.commands) next[key] = root.commands[key]
+      for (let key in root.commands) next[key] = root.commands[key]
       next[name] = found
       root.commands = next
       var still = root.pendingCommands

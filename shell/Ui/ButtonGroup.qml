@@ -46,7 +46,7 @@ Row {
     return (o && typeof o === "object" && o.tooltip) ? String(o.tooltip) : ""
   }
   function selectedOptionIndex() {
-    for (var i = 0; i < root.options.length; i++) {
+    for (let i = 0; i < root.options.length; i++) {
       if (root.optionValue(root.options[i]) === root.value) return i
     }
     return -1

@@ -8,12 +8,15 @@
 
 var CRITICAL = 2
 
-// Mercury's own action toasts and bare notify-send critical alerts get through Do
-// Not Disturb. Critical alone is not enough: chat apps send critical under their own
-// name to force visibility.
+// Mercury's own action toasts get through Do Not Disturb, but only when the sender
+// presented the trust token: the name alone is free to anyone. Bare notify-send
+// critical alerts also get through: that name is forgeable too, a residual risk kept
+// from Omarchy, since plain notify-send is how scripts raise an alarm. Critical alone
+// is not enough for other apps: chat apps send critical under their own name to force
+// visibility.
 function bypassesQuiet(row) {
   var app = String((row && row.app) || "")
-  if (app === "mercury-action" || app === "omarchy-action") return true
+  if (app === "mercury-action") return row.trusted === true
   return app === "notify-send" && Number(row.urgency) === CRITICAL
 }
 

@@ -8,7 +8,10 @@
 #   -g/--glyph <glyph>              a Nerd Font glyph for the icon slot
 # The default sender name is "mercury-action": such toasts stand alone (no deck) and
 # get through Do Not Disturb, like Omarchy's own confirmations. Pass --app-name to send
-# as an app instead.
+# as an app instead. Every notification from this script carries mercury-trust, the
+# token in ~/.local/state/mercury/notifications/trust (created on first use, mode 0600):
+# only a token-carrying sender may set click commands or skip Do Not Disturb. Put --
+# before a headline that starts with a dash.
 #
 # It calls org.freedesktop.Notifications.Notify through busctl, so the headline and
 # description are typed D-Bus strings that can never turn into options or hints; when
@@ -118,6 +121,38 @@ json_argv() {
   fi
 }
 
+# The trust token: Mercury's shell reads this private file (mode 0600), and a
+# notification that carries its token may set click commands and pass Do Not
+# Disturb. Created on first use; a token is 32 lowercase hex digits.
+trust_file=${XDG_STATE_HOME:-$HOME/.local/state}/mercury/notifications/trust
+
+read_trust() {
+  local tok
+  [[ -f $trust_file && ! -L $trust_file ]] || return 1
+  tok=$(<"$trust_file") || return 1
+  [[ $tok =~ ^[0-9a-f]{32}$ ]] || return 1
+  printf '%s' "$tok"
+}
+
+trust_token() {
+  local tok
+  if tok=$(read_trust); then
+    printf '%s' "$tok"
+    return 0
+  fi
+  if ((dry_run)); then
+    printf '%s' "<trust-token>"
+    return 0
+  fi
+  [[ -L $trust_file ]] && die "$trust_file is a symlink; remove it to create a trust token"
+  mkdir -p -m 700 -- "$(dirname -- "$trust_file")"
+  tok=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  [[ $tok =~ ^[0-9a-f]{32}$ ]] || die "could not make a trust token"
+  # Written in place, so a shell that already watches the file sees the new token.
+  (umask 077 && printf '%s\n' "$tok" >"$trust_file") || die "could not write $trust_file"
+  printf '%s' "$tok"
+}
+
 # Help only before the headline: afterwards "--help" is text.
 while (($# > 0)); do
   if [[ $1 == "-h" || $1 == "--help" ]]; then
@@ -130,8 +165,17 @@ while (($# > 0)); do
 done
 
 (($# >= 1)) || usage
-[[ $1 == "--" ]] && shift
+dashdash=0
+if [[ $1 == "--" ]]; then
+  shift
+  dashdash=1
+fi
 (($# >= 1)) || usage
+# Without "--", a dash-led word here is an option the headline is missing before (or
+# an unknown one): say so rather than sending it as the headline.
+if ((!dashdash)) && [[ $1 == -* ]]; then
+  die "unknown option or a missing headline: $1 (put the headline first, or use -- before a headline that starts with -)"
+fi
 headline=$1
 shift
 
@@ -190,6 +234,7 @@ hints=(urgency y "$urgency_byte")
 [[ -n $image ]] && hints+=(image-path s "$image")
 ((transient)) && hints+=(transient b true)
 ((sticky)) && hints+=(mercury-sticky b true)
+hints+=(mercury-trust s "$(trust_token)")
 
 if ((exec_present)); then
   if ((${#exec_args[@]} == 0)) || [[ -z ${exec_args[0]} ]]; then

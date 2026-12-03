@@ -48,7 +48,7 @@ PanelPopup {
   readonly property var current: {
     var list = panel.enabledDisplays
     var fallback = null
-    for (var i = 0; i < list.length; i++) {
+    for (let i = 0; i < list.length; i++) {
       if (list[i].name === panel.selectedName) return list[i]
       if (list[i].name === Niri.focusedOutput && !fallback) fallback = list[i]
     }
@@ -75,14 +75,14 @@ PanelPopup {
   readonly property var shownRects: panel.pendingRects || panel.layoutRects
   readonly property bool layoutMovable: panel.layoutRects.length > 1
   readonly property bool hasExternal: {
-    for (var i = 0; i < panel.enabledDisplays.length; i++) if (!panel.enabledDisplays[i].builtIn) return true
+    for (let i = 0; i < panel.enabledDisplays.length; i++) if (!panel.enabledDisplays[i].builtIn) return true
     return false
   }
   readonly property bool mirrorEnabled: panel.pendingMirror !== "" ? panel.pendingMirror === "on" : panel.mirror.on === true
   readonly property var mirrorTargets: {
     var map = {}
     var targets = panel.mirror.targets || []
-    for (var i = 0; i < targets.length; i++) map[targets[i]] = panel.mirror.source
+    for (let i = 0; i < targets.length; i++) map[targets[i]] = panel.mirror.source
     return map
   }
 
@@ -96,7 +96,7 @@ PanelPopup {
 
   function nearestTextStop(px) {
     var best = 0
-    for (var i = 0; i < panel.textSizeStops.length; i++)
+    for (let i = 0; i < panel.textSizeStops.length; i++)
       if (Math.abs(panel.textSizeStops[i] - px) < Math.abs(panel.textSizeStops[best] - px)) best = i
     return best
   }
@@ -120,7 +120,7 @@ PanelPopup {
     Util.capture([panel.binDir + "/mercury-display-text-size", String(px)], function(out, code) {
       panel.textBusy = false
       if (panel.pendingTextSize >= 0) {
-        var next = panel.pendingTextSize
+        let next = panel.pendingTextSize
         panel.pendingTextSize = -1
         panel.setTextSize(next)
         return
@@ -219,7 +219,7 @@ PanelPopup {
 
   function showBrightness(name, percent) {
     var levels = {}
-    for (var key in panel.brightnessLevels) levels[key] = panel.brightnessLevels[key]
+    for (let key in panel.brightnessLevels) levels[key] = panel.brightnessLevels[key]
     levels[name] = percent
     panel.brightnessLevels = levels
   }
@@ -494,7 +494,7 @@ PanelPopup {
     options: panel.refreshes.map(function(r) { return { value: r.mode, label: r.label } })
     value: {
       if (!panel.current) return ""
-      for (var i = 0; i < panel.refreshes.length; i++)
+      for (let i = 0; i < panel.refreshes.length; i++)
         if (Number(panel.refreshes[i].label) === Math.round(panel.current.refreshRate)) return panel.refreshes[i].mode
       return ""
     }

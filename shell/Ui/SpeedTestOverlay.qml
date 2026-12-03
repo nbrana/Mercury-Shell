@@ -44,7 +44,7 @@ OverlayWindow {
   }
 
   function expandScale(value) {
-    for (var i = 0; i < root.scaleStops.length; i++) {
+    for (let i = 0; i < root.scaleStops.length; i++) {
       if (value <= root.scaleStops[i] * 0.92) {
         if (root.scaleStops[i] > root.fullScale) root.fullScale = root.scaleStops[i]
         return

@@ -26,7 +26,7 @@ Singleton {
   function refresh() {
     var all = DesktopEntries.applications.values
     var shown = []
-    for (var i = 0; i < all.length; i++) {
+    for (let i = 0; i < all.length; i++) {
       if (!all[i].noDisplay) shown.push(all[i])
     }
     shown.sort(function(a, b) { return String(a.name).localeCompare(String(b.name)) })

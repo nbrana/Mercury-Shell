@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Branding for the About dialog and the screensaver. Stored under ~/.config/mercury/branding/:
+#   about.txt            text shown above the system info (About row)
+#   about.png            image shown in the About dialog (a copy of the image you pick)
+#   screensaver.txt      text shown on the screensaver
+#   screensaver.png      image shown on the screensaver
+# Usage: mercury-setup-branding [--dry-run] about|screensaver text|image|reset
+#   text    reads the text from the terminal (or from stdin when it is not a terminal)
+#   image   copies the file you pick (mercury-launch-file-chooser) into the branding folder
+#   reset   removes the custom text and image
+# Exit: 0 done (or would be), 1 failed or cancelled, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-setup-branding [--dry-run] about|screensaver text|image|reset" >&2
+  exit 2
+}
+
+dry_run=0
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    -*) usage ;;
+    *) args+=("$arg") ;;
+  esac
+done
+(( ${#args[@]} == 2 )) || usage
+where=${args[0]}
+how=${args[1]}
+[[ $where == about || $where == screensaver ]] || usage
+
+dir=$HOME/.config/mercury/branding
+
+case $how in
+  text)
+    if (( dry_run )); then
+      echo "would write text to $dir/$where.txt"
+      exit 0
+    fi
+    mkdir -p -- "$dir"
+    if [[ -t 0 ]]; then
+      echo "Enter the text (finish with Ctrl-D). An empty text removes it."
+    fi
+    text=$(cat)
+    if [[ -z $text ]]; then
+      rm -f -- "$dir/$where.txt"
+      echo "Removed the $where text."
+    else
+      printf '%s\n' "$text" >"$dir/$where.txt"
+      echo "Saved the $where text to $dir/$where.txt"
+    fi
+    ;;
+  image)
+    if (( dry_run )); then
+      echo "would pick an image and copy it to $dir/$where.png"
+      exit 0
+    fi
+    picked=$(mercury-launch-file-chooser --title "Choose an image" --extensions "png jpg jpeg webp") || exit 1
+    [[ -n $picked && -f $picked ]] || { echo "No image chosen." >&2; exit 1; }
+    mkdir -p -- "$dir"
+    cp -- "$picked" "$dir/$where.png"
+    echo "Saved the $where image."
+    ;;
+  reset)
+    if (( dry_run )); then
+      echo "would remove $dir/$where.txt and $dir/$where.png"
+      exit 0
+    fi
+    rm -f -- "$dir/$where.txt" "$dir/$where.png"
+    echo "Reset the $where branding to the default."
+    ;;
+  *) usage ;;
+esac

@@ -425,30 +425,44 @@ Every file starts with a comment that documents its API. The main pieces:
 
 Each module creates its own `IpcHandler`. Call one with
 `qs -c mercury ipc call <target> <fn> [args]`. Only one instance of a target can exist, so
-targets live in singletons or in single (non-per-screen) objects.
+targets live in singletons or in single (non-per-screen) objects. Every function below is
+defined on its handler; `bin/` scripts, `niri/mercury.kdl` and `shell/Menu/menu.json` call
+only these. The live smoke test (`ipc-smoke.sh`) calls the safe subset.
 
-| Module | Target and functions |
-| --- | --- |
-| `Bar/Bar.qml` | `bar toggle`, `show`, `hide`, `status`, `position <top\|bottom\|left\|right\|"">`, `background <none\|glassy\|opaque\|cycle\|"">`, `move <id> <section> <index>`, `set <id> <key> <json>`, `defaults`, `openPanel <id>`, `closePanel`, `togglePanel <id>`, `togglePanelAt <section> <n>` (panel calls act on the focused output's bar) |
-| `Ui/PanelRegistry.qml` | `panel open <id>`, `close <id\|all\|"">`, `toggle <id>`, `togglePanelAt <section> <n>` |
-| `Services/Media.qml` | `media status`, `playPause`, `next`, `previous`, `play`, `pause`, `sourceNext`, `sourcePrevious` |
-| `Services/Battery.qml` | `battery status`, `refreshChargeLimit`, `screen <on\|off>` |
-| `Services/Updates.qml` | `updates refresh`, `clear`, `count` |
-| `Services/Toggles.qml` | `flags list`, `isOn <name>`, `set <name> <true\|false>`, `toggle <name>`, `sync` |
-| `Menu/Menu.qml` | `launcher toggle`; `menu open <id>`, `menu toggle`, `menu grid`, `menu pick <prompt> <itemsFile> <resultFile>` |
-| `Overlays/Clipboard.qml` | `clipboard toggle` |
-| `Overlays/Emoji.qml` | `emoji toggle` |
-| `Overlays/ImagePicker.qml` | `imagepicker open <dir> <resultFile>` |
-| `Overlays/Reminders.qml` | `reminders toggle` |
-| `Overlays/Notifications.qml` | `notifications toggleDnd`, `notifications clear` |
-| `Overlays/Dock.qml` | `dock toggle` |
-| `Overlays/Background.qml` | `background next`, `background set <path>` |
-| `Overlays/Lock.qml` | `lock lock` |
-| `Overlays/Toggles.qml` | `toggles toggle` |
-| `Overlays/Capture.qml` | `capture screenshot <screen\|window\|region>`, `capture record`, `capture openMenu` |
-| `Overlays/Osd.qml` | `osd volume up\|down\|mute`, `osd brightness up\|down` (performs the change, then shows the OSD) |
+| Target | Module | Functions |
+| --- | --- | --- |
+| `bar` | `Bar/Bar.qml` | `toggle`, `show`, `hide`, `status`, `position <top\|bottom\|left\|right>`, `background <none\|glassy\|opaque\|cycle>`, `move <id> <section> <index>`, `set <id> <key> <json>`, `defaults`, `openPanel <id>`, `closePanel`, `togglePanel <id>`, `togglePanelAt <section> <n>` (acts on the focused output's bar) |
+| `panel` | `Ui/PanelRegistry.qml` | `open <id>`, `close <id\|all>`, `toggle <id>`, `togglePanelAt <section> <n>` |
+| `launcher` | `Menu/Menu.qml` | `toggle` |
+| `menu` | `Menu/Menu.qml` | `open <id>`, `toggle`, `grid`, `pick <prompt> <itemsFile> <resultFile>`, `select <prompt> <itemsFile> <resultFile> <multi>`, `input <prompt> <placeholder> <resultFile> <password>`, `refresh` |
+| `toggles` | `Overlays/Toggles.qml` | `toggle` (the quick settings overlay) |
+| `flags` | `Services/Toggles.qml` | `list`, `isOn <name>`, `set <name> <true\|false>`, `toggle <name>`, `sync` (flag files in `~/.local/state/mercury/toggles`) |
+| `media` | `Services/Media.qml` | `status`, `playPause`, `next`, `previous`, `play`, `pause`, `sourceNext`, `sourcePrevious` |
+| `battery` | `Services/Battery.qml` | `status`, `refreshChargeLimit`, `screen <on\|off>` |
+| `updates` | `Services/Updates.qml` | `refresh`, `clear`, `count` |
+| `power` | `Services/Power.qml` | `status`, `setProfile <name>`, `cycleProfile`, `togglePercentage` |
+| `network` | `Services/Network.qml` | `status`, `toggleWifi`, `qr`, `speedtest`, `diskSpeedtest`, `portal`, `check`, `closeOverlays` |
+| `tailscale` | `Services/Tailscale.qml` | `status`, `up`, `down`, `toggle`, `refresh`, `login`, `exitNode <ip>` |
+| `weather` | `Services/Weather.qml` | `status`, `refresh`, `notify`, `location <name>`, `auto` |
+| `dropbox` | `Services/Dropbox.qml` | `status`, `refresh`, `login`, `toggle` |
+| `elsewhen` | `Services/Elsewhen.qml` | `status`, `refresh`, `add <spec>`, `remove <index>` |
+| `nightlight` | `Services/NightLight.qml` | `status`, `enable`, `disable`, `toggle` |
+| `stayawake` | `Services/StayAwake.qml` | `status`, `toggle`, `enable`, `disable` |
+| `notifications` | `Services/Notifier.qml` | `isDnd`, `toggleDnd`, `setDnd <on\|off>`, `act`, `dismissOne`, `dismissAll`, `invokeLast`, `invokeAction <n>`, `keyboard`, `showHistory`, `closeHistory`, `replayHistory`, `clear`, `dismiss <summary>`, `count`, `history`, `expand`, `probe` |
+| `dock` | `Overlays/Dock.qml` | `toggle`, `show`, `hide`, `status`, `position <edge>`, `visibility <v>`, `pin <id>`, `unpin <id>`, `minimize`, `apps`, `grid` |
+| `clipboard` | `Overlays/Clipboard.qml` | `toggle` |
+| `emoji` | `Overlays/Emoji.qml` | `toggle` |
+| `reminders` | `Overlays/Reminders.qml` | `toggle` |
+| `imagepicker` | `Overlays/ImagePicker.qml` | `open <dir> <resultFile>`, `openList <listFile> <resultFile>`, `backgrounds`, `themes`, `close` |
+| `background` | `Overlays/Background.qml` | `set <path>`, `setInstant <path>`, `transition <from> <to>`, `next`, `switcher`, `themes`, `current`, `refresh` |
+| `capture` | `Overlays/Capture.qml` | `screenshot <screen\|window\|region>`, `record`, `openMenu` |
+| `osd` | `Overlays/Osd.qml` | `show <json>`, `close`, `state`, `volume <up\|down\|mute>`, `brightness <up\|down>`, `keyboard <up\|down>`, `microphone <mute>` (volume and brightness perform the change, then show the OSD) |
+| `lock` | `Overlays/Lock.qml` | `lock`, `isLocked`, `wake`, `status`, `preview`, `hidePreview` |
+| `idle` | `Overlays/Idle.qml` | `status`, `enable`, `disable`, `toggle`, `screensaver`, `stopScreensaver` |
+| `polkit` | `Overlays/Polkit.qml` | `expect <program> <label>`, `unlockDrive <device> <label>`, `status` |
 
-Owners add their new targets to this table in their reports.
+Owners add their new targets to this table in their reports. Check a new call against the
+handler before it goes into a bind or a menu row.
 
 ## niri
 
@@ -468,6 +482,9 @@ Owners add their new targets to this table in their reports.
 - **Lid:** `switch-events` runs `mercury-power-lid on-close` and `mercury-power-lid on-open`.
 - **Glassy bar:** a `layer-rule` blurs `^mercury-bar-glass$` with
   `background-effect { blur true }`.
+- **Dock minimise:** `workspace "minimized"` is a named workspace declared in
+  `niri/mercury.kdl`. The dock moves minimised windows there. A live `~/.config/niri/config.kdl`
+  copy needs `mercury-install` to be rerun to pick it up.
 - **Menu keys:** `Super+K` opens `learn.keybindings`. `Super+Escape` opens `power`, until F
   renames that menu to `system`; F then updates the bind through G.
 
@@ -491,6 +508,9 @@ Commands the shell or `bin/` calls, with the package that provides each:
 - **Desktop integration:** `gsettings` (glib2), `fc-list` (fontconfig), `xdg-mime`
   (xdg-utils), `update-desktop-database` (desktop-file-utils).
 - **Data:** `curl`, `jq`.
+- **Optional apps and tools:** `nautilus` (files), `gnome-calculator` (calculator), `obsidian`
+  (notes), `ollama` (agents panel local models), `fwupdmgr` (fwupd: firmware checks in the
+  update run), `tmux` and `btop` (activity binds), `fzf` (package picker).
 - `/etc/pam.d/mercury-lock` comes from `pam/mercury-lock`; `install.sh` installs it with sudo.
 
 ## Checking your work
@@ -507,14 +527,14 @@ cd /home/nb/Mercury-Shell/shell && /usr/lib/qt6/bin/qmllint -I $S -I /usr/lib/qt
 Ignore these qmllint messages:
 - `uncreatable-type` for `PanelWindow` and other Quickshell types;
 - `unqualified` info for delegates;
-- `var declaration in block scope` (the house style uses `var`);
 - "not declared as singleton" when a singleton file is linted directly;
 - `Member "values" not found on type "UntypedObjectModel"` (a false positive).
 
-Fix anything else that is an error or a real warning.
+Use `let` or `const` for local variables, not `var`. Fix anything else that is an error or a real warning.
 
 For other files:
-- **Scripts:** `bash -n`, and `shellcheck` when it is installed.
+- **Scripts:** `bash -n`, and `shellcheck` when it is installed (it is not on the development
+  machine yet).
 - **Python:** `python -m py_compile`.
 - **niri:** `niri validate -c ~/.config/niri/config.kdl`, and `niri validate -c <tempfile>`
   for a new fragment.

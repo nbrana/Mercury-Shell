@@ -80,8 +80,8 @@ Singleton {
   property bool screenOn: true
   readonly property var history: {
     var out = []
-    for (var key in root.usage) {
-      var h = root.usage[key]
+    for (let key in root.usage) {
+      let h = root.usage[key]
       out.push({ at: Number(key), screen: h.screen || 0, plugged: h.plugged || 0, used: h.used || 0, level: h.level })
     }
     out.sort(function(a, b) { return a.at - b.at })
@@ -206,7 +206,7 @@ Singleton {
 
   function parseUsage(text) {
     try {
-      var parsed = JSON.parse(text)
+      let parsed = JSON.parse(text)
       return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}
     } catch (e) {
       return {}
@@ -221,18 +221,18 @@ Singleton {
     var current = now.at - now.at % 3600
     var oldest = current - 23 * 3600
     var next = {}
-    for (var key in hours) {
+    for (let key in hours) {
       if (Number(key) >= oldest && Number(key) <= current) next[key] = hours[key]
     }
     var slept = held && now.at - held.at > maxGap
     var plugged = held && held.plugged && (!slept || now.plugged)
     var screenOn = held && held.screenOn && !slept
     if (plugged || screenOn) {
-      var end
-      for (var t = Math.max(held.at, oldest); t < now.at; t = end) {
-        var start = t - t % 3600
+      let end
+      for (let t = Math.max(held.at, oldest); t < now.at; t = end) {
+        let start = t - t % 3600
         end = Math.min(start + 3600, now.at)
-        var hour = next[start] || { screen: 0, plugged: 0 }
+        let hour = next[start] || { screen: 0, plugged: 0 }
         next[start] = {
           screen: hour.screen + (screenOn ? end - t : 0),
           plugged: hour.plugged + (plugged ? end - t : 0),

@@ -1,13 +1,3 @@
-pragma ComponentBehavior: Bound
-
-import QtQuick
-import Quickshell
-import Quickshell.Services.Pipewire
-import qs.Commons
-import qs.Services
-import qs.Ui
-import "Glyphs.js" as Glyphs
-
 // Status glyphs for modes that are on (port of omarchy/shell/plugins/bar/widgets/
 // Indicators.qml and plugins/bar/indicators/*). An active indicator shows; the
 // inactive ones stay hidden until the pointer is over the widget or just beside it,
@@ -32,6 +22,17 @@ import "Glyphs.js" as Glyphs
 // Settings (on the bar entry): items (ids above, in order; default all of them),
 // alwaysShow (true shows the inactive ones dimmed all the time).
 // Vertical bars stack the glyphs.
+
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import Quickshell.Services.Pipewire
+import qs.Commons
+import qs.Services
+import qs.Ui
+import "Glyphs.js" as Glyphs
+
 Item {
   id: root
 
@@ -44,6 +45,9 @@ Item {
   readonly property int thickness: root.bar && root.bar.thickness ? root.bar.thickness : Theme.barHeight
   readonly property int slot: UiStyle.space(22)
   readonly property string binDir: Quickshell.shellDir + "/../bin"
+  // Process probes and the recorder stop only ever touch this user's processes; with no
+  // USER in the environment they are skipped (the indicators read as off).
+  readonly property string user: Quickshell.env("USER") || ""
 
   readonly property var knownIds: ["PasswordlessSudo", "PasswordlessLogin", "ScreenRecording", "RemoteSession", "Reminder", "NightLight", "Dnd", "StayAwake"]
   readonly property var ids: {
@@ -51,9 +55,9 @@ Item {
       : Array.isArray(root.settings.indicators) && root.settings.indicators.length > 0 ? root.settings.indicators
       : root.knownIds
     var out = []
-    for (var i = 0; i < src.length; i++) {
-      var raw = typeof src[i] === "string" ? src[i] : (src[i] && src[i].id ? String(src[i].id) : "")
-      var id = root.canonical(raw)
+    for (let i = 0; i < src.length; i++) {
+      let raw = typeof src[i] === "string" ? src[i] : (src[i] && src[i].id ? String(src[i].id) : "")
+      let id = root.canonical(raw)
       if (id !== "" && out.indexOf(id) === -1) out.push(id)
     }
     return out
@@ -77,7 +81,7 @@ Item {
 
   function canonical(id) {
     var t = String(id || "").replace(/^omarchy\./, "").toLowerCase()
-    for (var i = 0; i < root.knownIds.length; i++) {
+    for (let i = 0; i < root.knownIds.length; i++) {
       if (root.knownIds[i].toLowerCase() === t) return root.knownIds[i]
     }
     return ""
@@ -124,8 +128,8 @@ Item {
 
   readonly property var model: {
     var out = []
-    for (var i = 0; i < root.ids.length; i++) {
-      var x = root.info(root.ids[i])
+    for (let i = 0; i < root.ids.length; i++) {
+      let x = root.info(root.ids[i])
       if (x) out.push(x)
     }
     return out
@@ -154,7 +158,9 @@ Item {
       break
     case "ScreenRecording":
       if (Recording.active === true && typeof Recording.stop === "function") Recording.stop()
-      else if (root.externalRecorder) Util.capture(["pkill", "-INT", "-x", "-u", Quickshell.env("USER") || "", "gpu-screen-reco|wf-recorder"], function() { root.probeRecorder() })
+      else if (root.externalRecorder) {
+        if (root.user !== "") Util.capture(["pkill", "-INT", "-x", "-u", root.user, "gpu-screen-reco|wf-recorder"], function() { root.probeRecorder() })
+      }
       else Util.run(["qs", "-c", "mercury", "ipc", "call", "capture", "openMenu"])
       break
     case "PasswordlessSudo":
@@ -178,12 +184,12 @@ Item {
 
   // Remote desktop servers owned by this user (process names are cut to 15 characters).
   function probeRemote() {
-    if (!Util.has("pgrep")) return
-    Util.capture(["pgrep", "-l", "-u", Quickshell.env("USER") || "", "^(wayvnc|gnome-remote-de|krdpserver|krfb)$"], function(out, code) {
+    if (!Util.has("pgrep") || root.user === "") return
+    Util.capture(["pgrep", "-l", "-u", root.user, "^(wayvnc|gnome-remote-de|krdpserver|krfb)$"], function(out, code) {
       var names = []
       var lines = String(out || "").split("\n")
-      for (var i = 0; i < lines.length; i++) {
-        var name = lines[i].trim().split(/\s+/)[1] || ""
+      for (let i = 0; i < lines.length; i++) {
+        let name = lines[i].trim().split(/\s+/)[1] || ""
         if (name === "gnome-remote-de") name = "gnome-remote-desktop"
         if (name !== "" && names.indexOf(name) === -1) names.push(name)
       }
@@ -192,8 +198,8 @@ Item {
   }
 
   function probeRecorder() {
-    if (!Util.has("pgrep")) return
-    Util.capture(["pgrep", "-x", "-u", Quickshell.env("USER") || "", "gpu-screen-reco|wf-recorder"], function(out, code) {
+    if (!Util.has("pgrep") || root.user === "") return
+    Util.capture(["pgrep", "-x", "-u", root.user, "gpu-screen-reco|wf-recorder"], function(out, code) {
       root.externalRecorder = code === 0 && Recording.active !== true
     })
   }
@@ -244,7 +250,7 @@ Item {
     if (!root.listening || !Pipewire.nodes) return []
     var nodes = Pipewire.nodes.values
     var out = []
-    for (var i = 0; i < nodes.length; i++) {
+    for (let i = 0; i < nodes.length; i++) {
       if (nodes[i] && nodes[i].isStream && !nodes[i].isSink) out.push(nodes[i])
     }
     return out
@@ -252,9 +258,9 @@ Item {
   readonly property var recordedMicrophone: {
     if (!root.listening || !Pipewire.linkGroups) return null
     var groups = Pipewire.linkGroups.values
-    for (var i = 0; i < groups.length; i++) {
-      var source = groups[i].source
-      var stream = groups[i].target
+    for (let i = 0; i < groups.length; i++) {
+      let source = groups[i].source
+      let stream = groups[i].target
       if (!source || !stream || !root.isRecorder(stream)) continue
       if (source.isSink || source.isStream || !source.audio) continue
       return source

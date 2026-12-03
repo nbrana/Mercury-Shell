@@ -31,6 +31,12 @@ Scope {
           Math.max(Notifier.notificationWidth, Math.round(modelData.width * 0.6)))
       readonly property bool takesKeyboard: Notifier.keyboardMode && showingNotifications
 
+      // A surface that just gained the keyboard does not hand its first key to an
+      // item on its own, so the key catcher takes focus explicitly.
+      onTakesKeyboardChanged: if (takesKeyboard) Qt.callLater(function() {
+        if (surface.takesKeyboard) keyCatcher.forceActiveFocus()
+      })
+
       visible: showingNotifications && Notifier.toastModel.count > 0
       color: "transparent"
 
@@ -49,6 +55,7 @@ Scope {
       mask: Region { item: surface.showingNotifications ? deck : null }
 
       Item {
+        id: keyCatcher
         anchors.fill: parent
         focus: surface.takesKeyboard
         Keys.onPressed: function(event) {
@@ -93,12 +100,12 @@ Scope {
               Notifier.hoverY = y
               var places = Notifier.placements
               var found = ""
-              for (var key in places) {
-                var pl = places[key]
+              for (let key in places) {
+                let pl = places[key]
                 if (pl.hidden || pl.leaving) continue
-                var h = pl.height || Notifier.defaultCardHeight
-                var w = pl.width || Notifier.notificationWidth
-                var left = deck.width - w
+                let h = pl.height || Notifier.defaultCardHeight
+                let w = pl.width || Notifier.notificationWidth
+                let left = deck.width - w
                 if (x >= left && x <= deck.width && y >= pl.y && y <= pl.y + h) {
                   found = key
                   break
@@ -133,14 +140,14 @@ Scope {
               hoverAt(mouse.x, mouse.y)
               // Which deck you are over decides which opens.
               var decks = Notifier.layout.decks
-              for (var i = 0; i < decks.length; i++) {
-                var first = decks[i].rows[0]
-                var place = Notifier.layout.placements[first.key]
+              for (let i = 0; i < decks.length; i++) {
+                let first = decks[i].rows[0]
+                let place = Notifier.layout.placements[first.key]
                 if (!place) continue
-                var top = place.y
-                var bottom = top + (Notifier.heights[first.key] || Notifier.defaultCardHeight)
-                var left = deck.width - (place.width || Notifier.notificationWidth)
-                var slack = UiStyle.space(6)
+                let top = place.y
+                let bottom = top + (Notifier.heights[first.key] || Notifier.defaultCardHeight)
+                let left = deck.width - (place.width || Notifier.notificationWidth)
+                let slack = UiStyle.space(6)
                 if (mouse.x >= left - slack && mouse.y >= top - slack && mouse.y <= bottom + slack) {
                   // Opening another deck would hide the keyboard's card.
                   if (Notifier.keyboardMode && decks[i].key !== Notifier.openDeck) Notifier.stopKeyboard()
@@ -223,4 +230,7 @@ Scope {
       }
     }
   }
+
+  // The history view: one per session, on the focused monitor while it is open.
+  NotificationHistory {}
 }

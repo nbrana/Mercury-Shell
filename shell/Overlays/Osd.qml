@@ -144,7 +144,7 @@ Item {
     var current = Math.round(Number(Audio.volume) * 100)
     if (!isFinite(current)) current = 0
     if (action === "mute") {
-      var willMute = Audio.muted !== true
+      let willMute = Audio.muted !== true
       Audio.toggleMute()
       root.showState(willMute ? "volume-muted" : root.volumeKey(current), "", current, 100, "", root.defaultDuration)
       return "ok"
@@ -155,7 +155,7 @@ Item {
     else if (action === "max") next = 100
     else if (action === "min") next = 0
     else {
-      var amount = root.parseAmount(action)
+      let amount = root.parseAmount(action)
       if (!amount) return "invalid"
       next = amount.abs !== undefined ? amount.abs : current + amount.rel
     }
@@ -182,7 +182,7 @@ Item {
     var current = Math.round(Number(Audio.sourceVolume) * 100)
     if (!isFinite(current)) current = 0
     if (action === "mute") {
-      var willMute = Audio.sourceMuted !== true
+      let willMute = Audio.sourceMuted !== true
       Audio.toggleSourceMute()
       root.showMessage(willMute ? "microphone-muted" : "microphone", willMute ? "Microphone muted" : "Microphone on")
       return "ok"
@@ -191,7 +191,7 @@ Item {
     if (action === "up") next = current + root.volumeStep
     else if (action === "down") next = current - root.volumeStep
     else {
-      var amount = root.parseAmount(action)
+      let amount = root.parseAmount(action)
       if (!amount) return "invalid"
       next = amount.abs !== undefined ? amount.abs : current + amount.rel
     }
@@ -220,7 +220,7 @@ Item {
     else if (action === "max") target = 100
     else if (action === "min") target = 1
     else {
-      var amount = root.parseAmount(action)
+      let amount = root.parseAmount(action)
       if (!amount) return -1
       target = amount.abs !== undefined ? amount.abs : current + amount.rel
     }

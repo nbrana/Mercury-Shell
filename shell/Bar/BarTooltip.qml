@@ -1,10 +1,3 @@
-pragma ComponentBehavior: Bound
-
-import QtQuick
-import Quickshell
-import qs.Commons
-import qs.Ui
-
 // Hover tooltip for a bar chip. The bar window is only as thick as the bar, so a Qt
 // ToolTip would be clipped; this one is an xdg-popup hung off the chip, on the side
 // of the bar that faces the screen (below a top bar, right of a left bar ...).
@@ -12,6 +5,14 @@ import qs.Ui
 //   shown (bind to the hover state), delay (ms before it appears, 500).
 // Declare it inside the widget: BarTooltip { target: chip; bar: chip.bar; text: "..";
 //   shown: area.containsMouse }.
+
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import qs.Commons
+import qs.Ui
+
 Item {
   id: root
 

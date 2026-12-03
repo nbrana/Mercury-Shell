@@ -78,8 +78,8 @@ Item {
 
   function fingerprintFromPam(raw) {
     var lines = String(raw || "").split("\n")
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i].trim()
+    for (let i = 0; i < lines.length; i++) {
+      let line = lines[i].trim()
       if (line.charAt(0) === "#" || !/^-?auth\s+/.test(line)) continue
       if (line.indexOf("pam_fprintd.so") >= 0) return true
     }

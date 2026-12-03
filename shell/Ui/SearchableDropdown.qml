@@ -53,7 +53,7 @@ Item {
     return (o && typeof o === "object" && o.description) ? String(o.description) : ""
   }
   function currentLabel() {
-    for (var i = 0; i < root.options.length; i++) {
+    for (let i = 0; i < root.options.length; i++) {
       if (root.optionValue(root.options[i]) === root.value) return root.optionLabel(root.options[i])
     }
     return ""
@@ -65,8 +65,8 @@ Item {
       return
     }
     var out = []
-    for (var i = 0; i < root.options.length; i++) {
-      var o = root.options[i]
+    for (let i = 0; i < root.options.length; i++) {
+      let o = root.options[i]
       if (root.optionLabel(o).toLowerCase().indexOf(q) >= 0 || root.optionDescription(o).toLowerCase().indexOf(q) >= 0) out.push(o)
     }
     root.filtered = out

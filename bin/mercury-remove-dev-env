@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Remove a language set up by mercury-install-dev-env: mise unuse -g for its tool. The mise
+# download stays in its cache, and mise itself stays installed.
+# Usage: mercury-remove-dev-env [--dry-run] <language>   (same names as mercury-install-dev-env)
+# Exit: 0 removed (or nothing to do), 1 failed, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-remove-dev-env [--dry-run] <language>" >&2
+  exit 2
+}
+
+# The mise tool name for each language (the part before @).
+declare -A TOOL=(
+  [ruby]=ruby [rails]=ruby [node]=node [bun]=bun [deno]=deno [go]=go [php]=php
+  [laravel]=php [symfony]=aqua:symfony-cli/symfony-cli [python]=python [elixir]=elixir
+  [phoenix]=elixir [zig]=zig [rust]=rust [java]=java [dotnet]=dotnet [ocaml]=ocaml
+  [clojure]=clojure [scala]=scala
+)
+
+dry_run=0
+lang=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    -*) usage ;;
+    *) lang=$arg ;;
+  esac
+done
+[[ -n $lang ]] || usage
+[[ -n ${TOOL[$lang]:-} ]] || { echo "Unknown language: $lang" >&2; exit 2; }
+
+tool=${TOOL[$lang]}
+
+if ! command -v mise >/dev/null 2>&1; then
+  echo "mise is not installed, so $lang was not set up by Mercury." >&2
+  exit 0
+fi
+
+if (( dry_run )); then
+  echo "would run: mise unuse -g $tool"
+  exit 0
+fi
+
+mise unuse -g "$tool" || true
+echo "Removed $lang from the global mise config."

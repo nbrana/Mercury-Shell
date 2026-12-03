@@ -122,8 +122,8 @@ PanelWindow {
 
   function collectInto(item, out) {
     var kids = item.children
-    for (var i = 0; i < kids.length; i++) {
-      var kid = kids[i]
+    for (let i = 0; i < kids.length; i++) {
+      let kid = kids[i]
       if (!kid || !kid.visible) continue
       if (kid.panelFocusable === true) {
         if (kid.enabled !== false) {
@@ -139,7 +139,7 @@ PanelWindow {
   function rows() {
     var out = []
     root.collectInto(contentColumn, out)
-    for (var i = 0; i < root.extraRows.length; i++) {
+    for (let i = 0; i < root.extraRows.length; i++) {
       if (root.isRow(root.extraRows[i]) && out.indexOf(root.extraRows[i]) < 0) out.push(root.extraRows[i])
     }
     return out

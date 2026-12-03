@@ -52,7 +52,7 @@ Item {
   function arrayFrom(v) {
     if (!v || typeof v === "string" || typeof v.length !== "number") return []
     var out = []
-    for (var i = 0; i < v.length; i++) out.push(v[i])
+    for (let i = 0; i < v.length; i++) out.push(v[i])
     return out
   }
   function normalize(o) {
@@ -69,15 +69,15 @@ Item {
     var out = []
     var seen = {}
     var all = root.arrayFrom(root.options).concat(root.commandOptions)
-    for (var i = 0; i < all.length; i++) {
-      var o = root.normalize(all[i])
+    for (let i = 0; i < all.length; i++) {
+      let o = root.normalize(all[i])
       if (seen[o.value]) continue
       seen[o.value] = true
       out.push(o)
     }
     // Selected values the source no longer lists stay visible so they can be removed.
     var sel = root.arrayFrom(root.values)
-    for (var j = 0; j < sel.length; j++) {
+    for (let j = 0; j < sel.length; j++) {
       if (!seen[String(sel[j])]) out.push({ value: String(sel[j]), label: String(sel[j]), description: "" })
     }
     root.resolvedOptions = out
@@ -136,7 +136,7 @@ Item {
     var sel = root.arrayFrom(root.values)
     if (sel.length === 0) return ""
     var labels = sel.map(function(v) {
-      for (var i = 0; i < root.resolvedOptions.length; i++) {
+      for (let i = 0; i < root.resolvedOptions.length; i++) {
         if (root.resolvedOptions[i].value === String(v)) return root.resolvedOptions[i].label
       }
       return String(v)

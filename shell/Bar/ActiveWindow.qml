@@ -1,11 +1,12 @@
-import QtQuick
-import qs.Commons
-import qs.Services
-
 // Title of the focused window, hidden when there is none and on vertical bars. Port of
 // omarchy/shell/plugins/bar/widgets/ActiveWindow.qml; the window comes from niri
 // (Niri.focusedWindow). Left click focuses it, middle or right click closes it.
 // Setting: maxWidth (px, default 280). A full title shows as a tooltip on hover.
+
+import QtQuick
+import qs.Commons
+import qs.Services
+
 Item {
   id: root
 

@@ -102,7 +102,7 @@ Singleton {
     var full = root.panelOpen > 0
     if (!root.statusBusy) {
       root.statusBusy = true
-      var argv = full ? ["tailscale", "status", "--json"] : ["tailscale", "status", "--json", "--peers=false"]
+      let argv = full ? ["tailscale", "status", "--json"] : ["tailscale", "status", "--json", "--peers=false"]
       root.captureBoth(argv, function(out, err, code) {
         root.statusBusy = false
         root.applyStatus(out, err, code, full)
@@ -133,7 +133,7 @@ Singleton {
   function applyStatus(out, err, code, full) {
     var parsed = Model.parseStatus(out)
     if (!parsed.ok || parsed.unavailable) {
-      var daemonDown = /tailscaled|doesn't appear to be running|connect: no such file|connection refused/i.test(err)
+      let daemonDown = /tailscaled|doesn't appear to be running|connect: no such file|connection refused/i.test(err)
       root.daemonRunning = !daemonDown
       root.running = false
       root.needsLogin = false
@@ -164,7 +164,7 @@ Singleton {
     root.fileSharing = parsed.fileSharing
     root.exitNodeIp = parsed.exitNodeIp
     if (full) {
-      var sig = JSON.stringify([parsed.peers, parsed.exitNodes, parsed.currentExitNode])
+      let sig = JSON.stringify([parsed.peers, parsed.exitNodes, parsed.currentExitNode])
       if (sig !== root.peersSig) {
         root.peersSig = sig
         root.peers = parsed.running ? parsed.peers : []
@@ -230,7 +230,7 @@ Singleton {
     root.captureBoth(argv, function(out, err, code) {
       root.actionsRunning = Math.max(0, root.actionsRunning - 1)
       if (code !== 0) {
-        var message = Model.elide(err || out || "tailscale failed")
+        let message = Model.elide(err || out || "tailscale failed")
         if (Model.isAccessDenied(message)) {
           root.operatorNeeded = true
           message = "Tailscale needs you as its operator: choose \"Allow without sudo\""
@@ -314,7 +314,7 @@ Singleton {
     onExited: (code) => {
       loginTimeout.stop()
       if (code !== 0 && !root.loginUrlOpened) {
-        var message = Model.elide(loginProc.text || "tailscale up failed")
+        let message = Model.elide(loginProc.text || "tailscale up failed")
         if (Model.isAccessDenied(message)) {
           root.operatorNeeded = true
           message = "Tailscale needs you as its operator: choose \"Allow without sudo\""

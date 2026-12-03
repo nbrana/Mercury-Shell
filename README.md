@@ -47,8 +47,45 @@ Regenerate the archinstall file after editing a package list with `archinstall/m
 Log in to a niri session. niri starts the shell (`qs -c mercury`) from its config. Check the
 config with `niri validate -c ~/.config/niri/config.kdl`.
 
-The shell's commands are `qs -c mercury ipc call <target> <function>`. The keybinds in
-`niri/mercury.kdl` list them, and `Super+K` opens the keybindings menu.
+`Super+K` opens the keybindings menu, which lists every bind. `Super+Escape` opens the system
+menu. The shell's commands are `qs -c mercury ipc call <target> <function>`; the full list of
+targets is in `docs/ARCHITECTURE.md` (IPC targets).
+
+## Features
+
+- **Top bar** (`Bar/`): one per monitor, on any edge. Sections are left, centre, and right.
+  Widgets are set by `bar.layout` in `~/.config/mercury/shell.json`. Background is none,
+  glassy (blurred by niri), or opaque. Double-click empty bar space to cycle it. Drag a widget
+  to move it, or drag empty space to move the bar to another edge. Panels open from each
+  widget and take keyboard keys (Tab and Shift+Tab move between panels).
+- **Dock** (`Overlays/Dock.qml`): pinned and running apps on one edge. It hides until you
+  reach the edge. Drag it to another edge, drag icons to reorder, and right-click for
+  minimise, restore, and close. The app grid opens from the dock's apps button or
+  `qs -c mercury ipc call dock grid`, and searches and launches. `Super+Space` opens the launcher.
+- **Menu** (`Menu/`): the launcher and the system menus. Rows come from `shell/Menu/menu.json`.
+- **Notifications** (`Overlays/Notifications.qml`, `Services/Notifier.qml`): toasts, a
+  history view (`notifications showHistory`), and do-not-disturb. Use `bin/mercury-notify`
+  to send a notification with click actions. A raw `notify-send` gets no click commands.
+- **Panels**: audio, microphone, Bluetooth, network (with Wi-Fi, DNS, speed test, and QR),
+  Tailscale, weather, display, power, camera, media, the Elsewhen clocks, Dropbox, and the
+  agents panel. Each shows only when its command is installed, or with an install hint.
+- **Overlays**: lock screen, idle and sleep, OSD, clipboard history, emoji, image picker,
+  reminders, screenshots and recording, polkit prompts, and the background picker.
+- **Settings from the shell**: `bin/mercury-config get|set|unset <dotted.path>` edits
+  `~/.config/mercury/shell.json` (atomic, with `--dry-run`). The bar, dock, and theme menus
+  call it.
+- **Agents**: `bin/mercury-agent` manages accounts, the default agent, and local ollama
+  models (`status`, `default`, `account`, `launch`, `model`).
+- **Passwordless modes**: `bin/mercury-security-sudo` and `bin/mercury-security-login`
+  print the commands to run (they need root). `active` reports whether a mode is on.
+
+## Keys for the bar and panels
+
+- `Super+M` minimises the focused window to the dock. `Super+Shift+Space` toggles the bar. `bar background cycle` cycles its background.
+- `bar position <edge>` moves it. `mercury-config set bar.position '"left"'` does the same
+  from a script.
+- In a panel: j/k or the arrows move, h/l adjust a row, Enter activates, Esc closes, and Tab
+  moves to the next panel.
 
 ## Lock screen
 
@@ -76,7 +113,9 @@ keeps the scale it is using.
   `Overlays/` (lock, sleep, OSD, dock, notifications, and so on), `Services/` (niri, audio,
   network, and so on), `Commons/` (theme, config, helpers), `Ui/` (shared pieces).
 - `niri/mercury.kdl`: the niri settings, included from `~/.config/niri/config.kdl`.
-- `bin/`: `mercury-*` commands, linked into `~/.local/bin` by `bin/mercury-install`.
+- `bin/`: `mercury-*` commands, linked into `~/.local/bin` by `bin/mercury-install`. Notable ones:
+  `mercury-config` (shell settings), `mercury-notify`, `mercury-agent`, `mercury-network-*`,
+  `mercury-update-check` (exit 0 pending, 1 up to date, 2 missing), and `mercury-update-run`.
 - `dotfiles/`: shell, terminal, and editor config, installed with `--dotfiles`.
 - `themes/`: colour themes and wallpapers. The wallpapers are in Git LFS.
 - `docs/ARCHITECTURE.md`: how the pieces fit, and who owns what.

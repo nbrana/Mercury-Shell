@@ -1,12 +1,3 @@
-pragma ComponentBehavior: Bound
-
-import QtQuick
-import qs.Commons
-import qs.Services
-import qs.Ui
-import "panels"
-import "Glyphs.js" as Glyphs
-
 // Now-playing chip (port of omarchy/shell/plugins/services/media/BarWidget.qml), id
 // `media`, reading Services Media (MPRIS). Hidden while no player has a track.
 //   Left click    play / pause
@@ -17,6 +8,16 @@ import "Glyphs.js" as Glyphs
 // vertical bar shows only the play / pause glyph (compact, icon-only).
 // Settings (on the bar entry): maxWidth (px, default 180), scroll (false stops the
 // marquee).
+
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import qs.Commons
+import qs.Services
+import qs.Ui
+import "panels"
+import "Glyphs.js" as Glyphs
+
 Item {
   id: root
 

@@ -1,11 +1,3 @@
-pragma ComponentBehavior: Bound
-
-import QtQuick
-import qs.Commons
-import qs.Services
-import qs.Ui
-import "../Glyphs.js" as Glyphs
-
 // The media widget's cover-art panel (port of the popup in Omarchy's media
 // BarWidget.qml), id "media". Reads Services Media.
 //   - art (decoded only while the panel is open), title, artist, album
@@ -14,6 +6,15 @@ import "../Glyphs.js" as Glyphs
 //   - with more than one player, a row per source; Enter or click makes it the active one
 // Keys: the panel's own (j/k, Enter, Esc, Tab), plus these letters:
 // p play / pause, n next, b previous, s next source.
+
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import qs.Commons
+import qs.Services
+import qs.Ui
+import "../Glyphs.js" as Glyphs
+
 PanelPopup {
   id: panel
 

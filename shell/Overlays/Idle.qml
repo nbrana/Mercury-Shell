@@ -67,7 +67,7 @@ Scope {
   // The earliest enabled timeout, or 0 when every step is off.
   function firstTimeout(list) {
     var best = 0
-    for (var i = 0; i < list.length; i++) {
+    for (let i = 0; i < list.length; i++) {
       if (list[i] > 0 && (best === 0 || list[i] < best)) best = list[i]
     }
     return best

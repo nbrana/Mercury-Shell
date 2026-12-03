@@ -38,7 +38,7 @@ Item {
   readonly property var settings: {
     var out = {}
     if (slot.entry && typeof slot.entry === "object" && !Array.isArray(slot.entry)) {
-      for (var key in slot.entry) {
+      for (let key in slot.entry) {
         if (key !== "id") out[key] = slot.entry[key]
       }
     }
@@ -99,7 +99,7 @@ Item {
     if (name === "") return []
     if (slot.customType === "command") return [Qt.resolvedUrl("CommandWidget.qml")]
     if (slot.customType === "qml") {
-      var src = slot.settings.source ? slot.expandPath(slot.settings.source) : ""
+      let src = slot.settings.source ? slot.expandPath(slot.settings.source) : ""
       if (src === "") {
         if (name.indexOf("..") !== -1 || name.indexOf("/") !== -1) return []
         src = slot.home + "/.config/mercury/bar/modules/" + name + ".qml"

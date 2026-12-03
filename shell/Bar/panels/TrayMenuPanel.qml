@@ -1,11 +1,3 @@
-pragma ComponentBehavior: Bound
-
-import QtQuick
-import Quickshell
-import qs.Commons
-import qs.Ui
-import "../Glyphs.js" as Glyphs
-
 // A tray item's context menu, drawn in the shell (port of the tray menu card in
 // omarchy/shell/plugins/bar/widgets/Tray.qml), id "trayMenu".
 // Quickshell can only show a platform menu (QsMenuEntry.display) when the shell runs
@@ -19,6 +11,15 @@ import "../Glyphs.js" as Glyphs
 //   counts among the bar's panels for Tab or Super+Ctrl+<n>.
 // Keys: the panel's (j/k, Enter, Esc, Tab); h / Left / Backspace go back a level,
 // l / Right open a submenu.
+
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import qs.Commons
+import qs.Ui
+import "../Glyphs.js" as Glyphs
+
 PanelPopup {
   id: panel
 
@@ -51,7 +52,7 @@ PanelPopup {
   function reset() {
     var openers = panel.submenuStack
     panel.submenuStack = []
-    for (var i = openers.length - 1; i >= 0; i--) openers[i].opener.destroy()
+    for (let i = openers.length - 1; i >= 0; i--) openers[i].opener.destroy()
   }
 
   function settle() {

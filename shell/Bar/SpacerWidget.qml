@@ -1,8 +1,9 @@
+// Empty space on the bar (Omarchy's spacer). Setting: size, in pixels along the bar
+// (default 12; 0 hides it).
+
 import QtQuick
 import qs.Commons
 
-// Empty space on the bar (Omarchy's spacer). Setting: size, in pixels along the bar
-// (default 12; 0 hides it).
 Item {
   id: root
 

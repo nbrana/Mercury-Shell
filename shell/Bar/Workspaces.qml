@@ -1,10 +1,3 @@
-pragma ComponentBehavior: Bound
-
-import QtQuick
-import qs.Commons
-import qs.Services
-import qs.Ui
-
 // Workspace numbers for one monitor (Omarchy's workspaces widget, on niri's dynamic
 // workspaces). Left click focuses a workspace on this monitor. The wheel steps to the
 // next or previous workspace, one per notch (touchpad deltas add up), clamped at the
@@ -12,6 +5,14 @@ import qs.Ui
 // niri's trailing empty workspace and named helper workspaces (`settings.hidden`,
 // default minimized, scratch and console) are left out unless they are active.
 // A vertical bar stacks the numbers.
+
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import qs.Commons
+import qs.Services
+import qs.Ui
+
 Item {
   id: workspaces
 
@@ -30,9 +31,9 @@ Item {
     list.sort(function(a, b) { return a.idx - b.idx })
     var hidden = workspaces.hiddenNames
     var out = []
-    for (var i = 0; i < list.length; i++) {
-      var w = list[i]
-      var empty = w.activeWindowId === null
+    for (let i = 0; i < list.length; i++) {
+      let w = list[i]
+      let empty = w.activeWindowId === null
       if (!w.isActive && w.name !== "" && hidden.indexOf(w.name) !== -1) continue
       // niri always keeps one empty workspace at the end; Omarchy shows no such slot.
       if (!w.isActive && empty && i === list.length - 1 && list.length > 1) continue
@@ -50,7 +51,7 @@ Item {
     if (steps === 0) return
     var list = workspaces.shown
     var index = -1
-    for (var i = 0; i < list.length; i++) {
+    for (let i = 0; i < list.length; i++) {
       if (list[i].isActive) index = i
     }
     if (index < 0) return

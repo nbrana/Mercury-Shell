@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Choose an input method framework (fcitx5 or ibus) for typing languages such as Japanese or
+# Chinese. Installs it from the repositories, then writes the environment variables for the
+# session to ~/.config/environment.d/mercury-input-method.conf (read at your next login).
+# Usage: mercury-setup-input-method [--dry-run] [fcitx5|ibus|none]   (no argument: picker)
+# Exit: 0 done (or would be), 1 failed or cancelled, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-setup-input-method [--dry-run] [fcitx5|ibus|none]" >&2
+  exit 2
+}
+
+dry_run=0
+choice=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    fcitx5 | ibus | none) choice=$arg ;;
+    *) usage ;;
+  esac
+done
+
+if [[ -z $choice ]]; then
+  choice=$(mercury-pick "Input method" fcitx5 ibus none) || exit 1
+fi
+
+conf=$HOME/.config/environment.d/mercury-input-method.conf
+
+if [[ $choice == none ]]; then
+  if (( dry_run )); then
+    echo "would remove $conf"
+    exit 0
+  fi
+  rm -f -- "$conf"
+  echo "Input method cleared. Log out and back in to apply."
+  exit 0
+fi
+
+if (( dry_run )); then
+  echo "would run: mercury-pkg-add $choice"
+  echo "would write $conf (GTK_IM_MODULE, QT_IM_MODULE, XMODIFIERS)"
+  exit 0
+fi
+
+if [[ $choice == fcitx5 ]]; then
+  mercury-pkg-add fcitx5 fcitx5-gtk fcitx5-qt fcitx5-configtool
+  module=fcitx
+else
+  mercury-pkg-add ibus
+  module=ibus
+fi
+
+mkdir -p -- "$(dirname -- "$conf")"
+cat >"$conf" <<EOF
+GTK_IM_MODULE=$module
+QT_IM_MODULE=$module
+XMODIFIERS=@im=$module
+EOF
+echo "Input method set to $choice. Log out and back in to apply."

@@ -25,7 +25,7 @@ Singleton {
   function get(path, fallback) {
     var node = root.merged
     var parts = String(path).split(".")
-    for (var i = 0; i < parts.length; i++) {
+    for (let i = 0; i < parts.length; i++) {
       if (node === null || typeof node !== "object" || !(parts[i] in node)) return fallback
       node = node[parts[i]]
     }
@@ -89,7 +89,7 @@ Singleton {
 
   function parse(text) {
     try {
-      var value = JSON.parse(text)
+      let value = JSON.parse(text)
       return isObject(value) ? value : ({})
     } catch (e) {
       return ({})

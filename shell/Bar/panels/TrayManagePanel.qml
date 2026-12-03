@@ -1,10 +1,3 @@
-pragma ComponentBehavior: Bound
-
-import QtQuick
-import qs.Commons
-import qs.Ui
-import "../Glyphs.js" as Glyphs
-
 // The tray's manage list (port of the manage popup in Omarchy's Tray.qml), id
 // "trayManage", opened by a left or right click on the tray chevron. One row per tray
 // item: Pin keeps it on the bar beside the chevron, Hide keeps it off the bar and out
@@ -13,6 +6,14 @@ import "../Glyphs.js" as Glyphs
 //   togglePin(id), toggleHide(id)), showAt(anchor), close(). The anchor is cleared
 //   while closed, so this panel is never counted among the bar's panels.
 // Keys: Enter pins / unpins the row, Shift+Enter (or right click) hides / shows it.
+
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import qs.Commons
+import qs.Ui
+import "../Glyphs.js" as Glyphs
+
 PanelPopup {
   id: panel
 

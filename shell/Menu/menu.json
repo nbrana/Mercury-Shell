@@ -268,12 +268,12 @@
   "setup.security.passwordless-sudo.on": {"icon":"󰟵","label":"On for 60 Minutes","action":["mercury-security-sudo","on","60"],"terminal":true},
   "setup.security.passwordless-sudo.always": {"icon":"󰟵","label":"On Until Turned Off","action":["mercury-security-sudo","on"],"terminal":true},
   "setup.security.passwordless-sudo.off": {"icon":"󰟵","label":"Off","action":["mercury-security-sudo","off"],"terminal":true},
-  "setup.security.passwordless-login": {"icon":"","label":"Passwordless Login","description":"Start without the disk password","when":["mercury-setup-passwordless-login","--available"]},
+  "setup.security.passwordless-login": {"icon":"","label":"Passwordless Login","description":"Start without the disk password","when":["mercury-setup-passwordless-login","available"]},
   "setup.security.passwordless-login.once": {"icon":"","label":"Next Boot Only","action":["mercury-setup-passwordless-login","enable","1"],"terminal":true},
   "setup.security.passwordless-login.three": {"icon":"","label":"Next 3 Boots","action":["mercury-setup-passwordless-login","enable","3"],"terminal":true},
   "setup.security.passwordless-login.always": {"icon":"","label":"Always","action":["mercury-setup-passwordless-login","enable","always"],"terminal":true},
   "setup.security.passwordless-login.status": {"icon":"","label":"Status","action":["mercury-setup-passwordless-login","status"],"terminal":true},
-  "setup.security.passwordless-login.off": {"icon":"󰅖","label":"Turn Off","when":["mercury-setup-passwordless-login","--active"],"action":["mercury-setup-passwordless-login","disable"],"terminal":true},
+  "setup.security.passwordless-login.off": {"icon":"󰅖","label":"Turn Off","when":["mercury-security-login","active"],"action":["mercury-setup-passwordless-login","disable"],"terminal":true},
   "setup.git": {"icon":"","label":"Git","action":["mercury-setup-git"],"terminal":true},
   "setup.config": {"icon":"","label":"Config","aliases":["config"]},
   "setup.config.niri": {"icon":"","label":"Niri","action":["mercury-launch-editor","~/.config/niri/config.kdl"]},
@@ -288,7 +288,7 @@
   "setup.region": {"icon":"󰇧","label":"Region","aliases":["region"]},
   "setup.region.language": {"icon":"","label":"Language","list":["mercury-setup-region","languages"],"current":["mercury-setup-region","language"],"apply":["mercury-setup-region","set-language"],"terminal":true},
   "setup.region.formats": {"icon":"󰃰","label":"Formats","description":"How dates, times, numbers and units are written","list":["mercury-setup-region","languages"],"current":["mercury-setup-region","formats"],"apply":["mercury-setup-region","set-formats"],"terminal":true},
-  "setup.region.timezone": {"icon":"","label":"Timezone","aliases":["timezone"],"list":["timedatectl","list-timezones"],"current":["mercury-setup-region","timezone"],"apply":["mercury-setup-region","set-timezone"]},
+  "setup.region.timezone": {"icon":"","label":"Timezone","aliases":["timezone"],"list":["timedatectl","list-timezones"],"current":["mercury-setup-region","timezone"],"apply":["mercury-setup-region","set-timezone"],"terminal":true},
   "setup.network": {"icon":"󰛳","label":"Network","aliases":["network"]},
   "setup.network.dns": {"icon":"󰇖","label":"DNS","aliases":["dns"]},
   "setup.network.dns.dhcp": {"icon":"󰩟","label":"DHCP","checked":["sh","-c","v=$1; shift; [ \"$(\"$@\" 2>/dev/null | head -n 1)\" = \"$v\" ]","sh","DHCP","mercury-network-dns","status"],"action":["mercury-network-dns","set","DHCP"],"terminal":true},
@@ -313,8 +313,9 @@
   // Install. Rows run mercury-pkg-aur-add, which installs official packages with pacman and
 
   // only goes to the AUR (bootstrapping yay) for the rest. `disabled` marks what is installed.
-  "install.package": {"icon":"󰣇","label":"Package","action":["mercury-pkg-install"],"terminal":true},
-  "install.aur": {"icon":"󰣇","label":"AUR","action":["mercury-pkg-install","--aur"],"terminal":true},
+  "install.package": {"icon":"󰣇","label":"Package","when":{"cmd":"fzf"},"action":["mercury-pkg-install"],"terminal":true},
+  "install.aur": {"icon":"󰣇","label":"AUR","when":{"cmd":"fzf"},"action":["mercury-pkg-install","--aur"],"terminal":true},
+  "install.fzf": {"icon":"󰉉","label":"Install fzf (for Package and AUR)","when":{"not":{"cmd":"fzf"}},"action":["mercury-pkg-add","fzf"],"terminal":true},
   "install.style": {"icon":"","label":"Style"},
   "install.style.theme": {"icon":"󰸌","label":"Theme","action":["mercury-install-theme"],"terminal":true},
   "install.style.background": {"icon":"","label":"Background","action":["mercury-install-background"],"terminal":true},
@@ -512,7 +513,7 @@
   "remove.security.sshd": {"icon":"󰣀","label":"SSHD","when":["systemctl","is-enabled","--quiet","sshd"],"action":["mercury-remove-security","sshd"],"terminal":true},
   "remove.security.sudoless-docker": {"icon":"󰡨","label":"Sudoless Docker","when":["mercury-setup-docker","--configured"],"action":["mercury-remove-security","sudoless-docker"],"terminal":true},
   "remove.security.passwordless-sudo": {"icon":"󰟵","label":"Passwordless Sudo","action":["mercury-security-sudo","off"],"terminal":true},
-  "remove.security.passwordless-login": {"icon":"","label":"Passwordless Login","when":["mercury-setup-passwordless-login","--active"],"action":["mercury-setup-passwordless-login","disable"],"terminal":true},
+  "remove.security.passwordless-login": {"icon":"","label":"Passwordless Login","when":["mercury-security-login","active"],"action":["mercury-setup-passwordless-login","disable"],"terminal":true},
 
   // Update
   "update.system": {"icon":"","label":"System","aliases":["update-system"],"description":"Packages (and the AUR when yay is set up)","action":["mercury-update-run"],"terminal":true},

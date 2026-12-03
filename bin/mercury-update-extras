@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Refresh the extras that ship with Mercury. Existing user files are never overwritten.
+#   themes   copy any bundled theme that is missing from ~/.config/mercury/themes
+#   icons    install the Papirus icon set (the icon packages mercury-icons-list offers)
+# Usage: mercury-update-extras [--dry-run] themes|icons
+# Exit: 0 done, 1 failed or a dependency is missing, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-update-extras [--dry-run] themes|icons" >&2
+  exit 2
+}
+
+dry_run=0
+target=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    themes | icons) target=$arg ;;
+    *) usage ;;
+  esac
+done
+[[ -n $target ]] || usage
+
+repo=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+
+case $target in
+  themes)
+    src=$repo/themes
+    dst=$HOME/.config/mercury/themes
+    [[ -d $src ]] || { echo "No bundled themes at $src." >&2; exit 1; }
+    if (( dry_run )); then
+      echo "would copy missing themes from $src to $dst (existing ones are kept)"
+      exit 0
+    fi
+    mkdir -p -- "$dst"
+    added=0
+    for theme in "$src"/*/; do
+      [[ -d $theme ]] || continue
+      name=$(basename -- "$theme")
+      [[ $name == templates ]] && continue
+      if [[ ! -e $dst/$name ]]; then
+        cp -r -- "$theme" "$dst/$name"
+        added=$((added + 1))
+      fi
+    done
+    echo "Added $added theme(s)."
+    ;;
+  icons)
+    if (( dry_run )); then
+      echo "would run: mercury-pkg-add papirus-icon-theme"
+      exit 0
+    fi
+    mercury-pkg-add papirus-icon-theme
+    ;;
+esac

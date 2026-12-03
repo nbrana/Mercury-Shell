@@ -73,7 +73,7 @@ Item {
         if (status === Image.Error) {
           root.thinUrl = ""
         } else if (status === Image.Ready && root.recheckedUrl !== loaded) {
-          var across = Math.min(boundWidth / implicitWidth, boundHeight / implicitHeight) * Math.min(implicitWidth, implicitHeight)
+          let across = Math.min(boundWidth / implicitWidth, boundHeight / implicitHeight) * Math.min(implicitWidth, implicitHeight)
           if (across >= 1) {
             root.recheckedUrl = loaded
             root.thinUrl = ""

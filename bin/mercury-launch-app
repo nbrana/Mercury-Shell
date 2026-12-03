@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# mercury-launch-app: open a desktop app or terminal tool from a key bind (niri/mercury.kdl).
+# Ports Omarchy's launcher keys (omarchy-launch-*). Each name tries its candidates in order and
+# starts the first one installed; when none is, a notification names the package to install.
+#   files        file manager        (Super+Shift+F)
+#   calculator   calculator          (Super+Shift+Q, the Calculator key)
+#   obsidian     Obsidian            (Super+Shift+O)
+#   activity     btop in a terminal  (Super+Shift+T)
+#   tmux         tmux in a terminal  (Super+Alt+Return)
+# Terminal tools start through xdg-terminal-exec, so the default terminal runs them.
+# Usage: mercury-launch-app files|calculator|obsidian|activity|tmux
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-launch-app files|calculator|obsidian|activity|tmux" >&2
+  exit 2
+}
+
+(($# == 1)) || usage
+
+# The first installed command wins. Terminal tools use kind "term".
+case "$1" in
+  files) kind=app; candidates=(nautilus thunar dolphin nemo); install="nautilus (GNOME Files)" ;;
+  calculator) kind=app; candidates=(gnome-calculator qalculate-gtk galculator kcalc); install="gnome-calculator" ;;
+  obsidian) kind=app; candidates=(obsidian); install="obsidian" ;;
+  activity) kind=term; candidates=(btop htop top); install="btop" ;;
+  tmux) kind=term; candidates=(tmux); install="tmux" ;;
+  *) usage ;;
+esac
+
+notify() {
+  command -v notify-send >/dev/null 2>&1 && notify-send -a Mercury "$1" "$2" || true
+}
+
+found=""
+for cmd in "${candidates[@]}"; do
+  if command -v "$cmd" >/dev/null 2>&1; then
+    found=$cmd
+    break
+  fi
+done
+
+if [[ -z $found ]]; then
+  notify "Can't open $1" "Install $install."
+  echo "mercury-launch-app: none of ${candidates[*]} is installed (install $install)" >&2
+  exit 1
+fi
+
+if [[ $kind == term ]]; then
+  if ! command -v xdg-terminal-exec >/dev/null 2>&1; then
+    notify "Can't open $1" "Install xdg-terminal-exec."
+    echo "mercury-launch-app: needs xdg-terminal-exec" >&2
+    exit 1
+  fi
+  if [[ $1 == tmux ]]; then
+    exec xdg-terminal-exec tmux new-session -A -s main
+  fi
+  exec xdg-terminal-exec "$found"
+fi
+
+exec "$found"

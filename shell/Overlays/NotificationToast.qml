@@ -100,7 +100,7 @@ Item {
   readonly property var foundCodes: {
     var all = String(row.codes || row.code || "").split(" ")
     var out = []
-    for (var i = 0; i < all.length; i++) if (all[i]) out.push(all[i])
+    for (let i = 0; i < all.length; i++) if (all[i]) out.push(all[i])
     return out
   }
 
@@ -109,7 +109,7 @@ Item {
   readonly property var allDeeds: {
     var out = Notifier.cardDeeds(row, actions)
     var kept = []
-    for (var i = 0; i < out.length; i++) {
+    for (let i = 0; i < out.length; i++) {
       if (out[i].kind === "code") {
         if (!Notifier.canCopy) continue
         out[i].label = foundCodes.length > 1 ? "Copy " + out[i].value : "Copy code"
@@ -256,8 +256,8 @@ Item {
         }
 
         function firstOf(names, look) {
-          for (var i = 0; i < names.length; i++) {
-            var found = look(names[i])
+          for (let i = 0; i < names.length; i++) {
+            let found = look(names[i])
             if (found) return found
           }
           return ""
@@ -347,7 +347,8 @@ Item {
           visible: false
           layer.enabled: true
           radius: Theme.radius
-          color: "black"
+          // Only its alpha is read by the mask; any opaque token will do.
+          color: Theme.foreground
         }
       }
 

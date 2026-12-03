@@ -43,7 +43,7 @@ Item {
     return (o && typeof o === "object") ? String(o.label !== undefined ? o.label : o.value) : String(o)
   }
   function currentLabel() {
-    for (var i = 0; i < root.options.length; i++) {
+    for (let i = 0; i < root.options.length; i++) {
       if (root.optionValue(root.options[i]) === root.value) return root.optionLabel(root.options[i])
     }
     return root.value
@@ -165,7 +165,7 @@ Item {
         currentIndex: -1
 
         function indexOfValue(v) {
-          for (var i = 0; i < root.options.length; i++) {
+          for (let i = 0; i < root.options.length; i++) {
             if (root.optionValue(root.options[i]) === v) return i
           }
           return -1

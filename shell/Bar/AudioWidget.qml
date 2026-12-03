@@ -1,11 +1,12 @@
+// Output volume chip (Omarchy's audio widget). Left or middle click opens the audio
+// panel, right click mutes, and the wheel steps the volume by 5% through the OSD
+// (`osd volume up|down`), so the change shows on screen.
+
 import QtQuick
 import qs.Services
 import qs.Commons
 import "Glyphs.js" as Glyphs
 
-// Output volume chip (Omarchy's audio widget). Left or middle click opens the audio
-// panel, right click mutes, and the wheel steps the volume by 5% through the OSD
-// (`osd volume up|down`), so the change shows on screen.
 StatusButton {
   id: root
 
@@ -21,7 +22,7 @@ StatusButton {
   onSecondaryClicked: Audio.toggleMute()
   onScrolled: (delta) => {
     var n = Math.min(Math.abs(delta), 10)
-    for (var i = 0; i < n; i++)
+    for (let i = 0; i < n; i++)
       Util.run(["qs", "-c", "mercury", "ipc", "call", "osd", "volume", delta > 0 ? "up" : "down"])
   }
 }

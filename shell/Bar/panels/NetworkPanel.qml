@@ -428,7 +428,7 @@ PanelPopup {
       var opts = [{ value: "auto", label: "Auto", tooltip: "Let Wi-Fi pick the band" }]
       var list = Network.band.available
       if (Network.band.selected !== "auto" && list.indexOf(Network.band.selected) < 0) list = list.concat([Network.band.selected])
-      for (var i = 0; i < list.length; i++)
+      for (let i = 0; i < list.length; i++)
         opts.push({ value: list[i], label: Model.bandLabel(list[i]), tooltip: "Stay on " + Model.bandLabel(list[i]) })
       return opts
     }

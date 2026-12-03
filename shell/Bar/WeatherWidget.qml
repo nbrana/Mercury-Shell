@@ -1,12 +1,13 @@
+// Weather chip: the condition glyph and the temperature (Omarchy's weather widget).
+// Left click opens the forecast panel, right click sends the full weather as a
+// notification (notify-send), middle click refreshes. Vertical bars show the glyph
+// with the temperature under it.
+
 import QtQuick
 import qs.Services
 import qs.Commons
 import "Glyphs.js" as Glyphs
 
-// Weather chip: the condition glyph and the temperature (Omarchy's weather widget).
-// Left click opens the forecast panel, right click sends the full weather as a
-// notification (notify-send), middle click refreshes. Vertical bars show the glyph
-// with the temperature under it.
 StatusButton {
   id: root
 
@@ -25,7 +26,7 @@ StatusButton {
       "Wind " + Weather.wind + ", humidity " + Weather.humidity
     ]
     var days = Weather.forecast || []
-    for (var i = 0; i < days.length; i++)
+    for (let i = 0; i < days.length; i++)
       lines.push(days[i].dayName + ": " + days[i].max + "° / " + days[i].min + "°")
     return lines.join("\n")
   }

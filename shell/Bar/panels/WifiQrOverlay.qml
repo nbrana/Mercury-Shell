@@ -121,14 +121,14 @@ Ui.OverlayWindow {
   function parse(raw) {
     var lines = String(raw || "").trim().split(/\r?\n/).filter(function(l) { return l !== "" })
     if (lines.length > 0 && lines[0].indexOf("meta\t") === 0) {
-      var fields = lines.shift().split("\t")
+      let fields = lines.shift().split("\t")
       root.iface = root.safeIface(fields[1])
       root.secured = !!fields[2] && fields[2] !== "nopass"
       root.ssid = fields.slice(3).join("\t")
     }
     var size = lines.length > 0 ? lines[0].length : 0
     var ok = size > 0 && size === lines.length
-    for (var i = 0; ok && i < lines.length; i++) ok = lines[i].length === size && /^[01]+$/.test(lines[i])
+    for (let i = 0; ok && i < lines.length; i++) ok = lines[i].length === size && /^[01]+$/.test(lines[i])
     root.qrRows = ok ? lines : []
     root.qrSize = ok ? size : 0
     if (ok) root.error = ""
@@ -268,9 +268,9 @@ Ui.OverlayWindow {
               var cell = Math.floor(Math.min(width, height) / n)
               var off = Math.floor((Math.min(width, height) - cell * n) / 2)
               ctx.fillStyle = root.ink
-              for (var y = 0; y < n; y++) {
-                var row = root.qrRows[y]
-                for (var x = 0; x < n; x++) {
+              for (let y = 0; y < n; y++) {
+                let row = root.qrRows[y]
+                for (let x = 0; x < n; x++) {
                   if (row.charAt(x) === "1") ctx.fillRect(off + x * cell, off + y * cell, cell, cell)
                 }
               }

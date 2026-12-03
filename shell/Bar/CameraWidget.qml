@@ -1,15 +1,16 @@
-import QtQuick
-import Quickshell
-import Quickshell.Io
-import qs.Commons
-import "Glyphs.js" as Glyphs
-
 // Webcam tuning chip (Omarchy's camera widget). Shown only when a tuned camera relay is
 // set up: ~/.config/mercury/camera-relay.env exists and is not empty. When the camera
 // panel (id "camera", panels/CameraPanel.qml, built by the panels-system area) is loaded
 // and has `available` and `cameraActive`, those decide instead: the chip shows while the
 // relay is available and the camera streams, or while the panel is open (as in Omarchy).
 // Left click opens the panel.
+
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import "Glyphs.js" as Glyphs
+
 StatusButton {
   id: root
 

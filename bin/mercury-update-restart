@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Restart one running process or service, to pick up changes or clear a stuck state.
+#   shell        the Mercury shell (qs kill, then qs -c mercury, detached)
+#   browser      no Mercury process: close and reopen the browser (prints the hint)
+#   nightlight   the wlsunset night-light process (the shell starts it again when night light is on)
+#   audio        the user PipeWire services
+#   wifi         NetworkManager (sudo)
+#   bluetooth    bluetooth.service (sudo)
+#   trackpad     re-apply the input config (mercury-input-apply) and reload niri
+# Usage: mercury-update-restart [--dry-run] shell|browser|nightlight|audio|wifi|bluetooth|trackpad
+# Exit: 0 done, 1 failed, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-update-restart [--dry-run] shell|browser|nightlight|audio|wifi|bluetooth|trackpad" >&2
+  exit 2
+}
+
+dry_run=0
+target=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    shell | browser | nightlight | audio | wifi | bluetooth | trackpad) target=$arg ;;
+    *) usage ;;
+  esac
+done
+[[ -n $target ]] || usage
+
+run() {
+  if (( dry_run )); then
+    printf 'would run:'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+case $target in
+  shell)
+    run qs kill -c mercury >/dev/null 2>&1 || true
+    if (( dry_run )); then
+      echo "would start: qs -c mercury (detached)"
+    else
+      setsid -f qs -c mercury >/dev/null 2>&1 </dev/null
+    fi
+    ;;
+  browser)
+    echo "Mercury has no browser process of its own. Close the browser and open it again."
+    ;;
+  nightlight)
+    run pkill -x wlsunset || true
+    ;;
+  audio)
+    run systemctl --user restart pipewire pipewire-pulse wireplumber
+    ;;
+  wifi)
+    run sudo systemctl restart NetworkManager
+    ;;
+  bluetooth)
+    run sudo systemctl restart bluetooth
+    ;;
+  trackpad)
+    if (( dry_run )); then
+      echo "would run: mercury-input-apply, then niri msg action load-config-file"
+    else
+      mercury-input-apply
+      niri msg action load-config-file >/dev/null 2>&1 || true
+    fi
+    ;;
+esac

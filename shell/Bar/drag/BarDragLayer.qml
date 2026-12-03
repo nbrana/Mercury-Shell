@@ -1,11 +1,3 @@
-pragma ComponentBehavior: Bound
-
-import QtQuick
-import Quickshell
-import Quickshell.Wayland
-import qs.Commons
-import qs.Ui
-
 // Drag-rearrange for one bar window (port of the widget and bar drags in
 // omarchy/shell/plugins/bar/Bar.qml). Lies over the whole bar and takes no clicks: a
 // single DragHandler only takes over a press once it has moved past the threshold,
@@ -26,6 +18,15 @@ import qs.Ui
 //   enabled (false switches both drags off; Config `bar.dragEnabled`, default true).
 // Bar.qml places one over its strip: `BarDragLayer { id: dragLayer; ownerBar: bar;
 //   anchors.fill: parent; z: 10 }`, and exposes it as `bar.dragLayer`.
+
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import Quickshell.Wayland
+import qs.Commons
+import qs.Ui
+
 Item {
   id: root
 
@@ -59,8 +60,8 @@ Item {
   function walk(item, out) {
     if (!item || item === root) return
     var kids = item.children
-    for (var i = 0; i < kids.length; i++) {
-      var kid = kids[i]
+    for (let i = 0; i < kids.length; i++) {
+      let kid = kids[i]
       if (!kid || kid === root) continue
       if (kid.isBarSlot === true) out.slots.push(kid)
       else if (kid.isTrayWidget === true) out.trays.push(kid)
@@ -90,7 +91,7 @@ Item {
 
   // Shown on screen: visible all the way up (a slot in a closed tray drawer is not).
   function shown(item) {
-    for (var it = item; it; it = it.parent) {
+    for (let it = item; it; it = it.parent) {
       if (!it.visible || it.opacity === 0) return false
     }
     return true
@@ -99,10 +100,10 @@ Item {
   // The innermost slot under `p` (a tray-section slot sits inside the tray's slot).
   function slotAt(found, p) {
     var best = null
-    for (var i = 0; i < found.slots.length; i++) {
-      var s = found.slots[i]
+    for (let i = 0; i < found.slots.length; i++) {
+      let s = found.slots[i]
       if (s.width <= 0 || s.height <= 0 || !root.shown(s)) continue
-      var r = root.rectOf(s)
+      let r = root.rectOf(s)
       if (!root.contains(r, p)) continue
       if (!best || r.width * r.height < best.area) best = { slot: s, area: r.width * r.height }
     }
@@ -113,40 +114,40 @@ Item {
   // its index after it leaves its own place.
   function candidates(found, includeTray) {
     var out = []
-    for (var s = 0; s < root.sectionNames.length; s++) {
-      var name = root.sectionNames[s]
+    for (let s = 0; s < root.sectionNames.length; s++) {
+      let name = root.sectionNames[s]
       if (name === "tray" && !includeTray) continue
-      var list = []
-      for (var i = 0; i < found.slots.length; i++) {
-        var slot = found.slots[i]
+      let list = []
+      for (let i = 0; i < found.slots.length; i++) {
+        let slot = found.slots[i]
         if (slot === root.sourceSlot || slot.section !== name) continue
         if (name === "tray" && !root.shown(slot)) continue
-        var r = root.rectOf(slot)
-        var idx = slot.slotIndex - (name === root.fromSection && slot.slotIndex > root.fromIndex ? 1 : 0)
+        let r = root.rectOf(slot)
+        let idx = slot.slotIndex - (name === root.fromSection && slot.slotIndex > root.fromIndex ? 1 : 0)
         list.push({ index: idx, start: root.vertical ? r.y : r.x, end: root.vertical ? r.y + r.height : r.x + r.width })
       }
       list.sort(function(a, b) { return a.index - b.index })
       if (list.length === 0) {
-        var sec = found.sections[name]
-        var pos = 0
+        let sec = found.sections[name]
+        let pos = 0
         if (name === "tray") {
           if (found.trays.length === 0) continue
-          var tr = root.rectOf(found.trays[0])
+          let tr = root.rectOf(found.trays[0])
           pos = root.vertical ? tr.y + tr.height / 2 : tr.x + tr.width / 2
         } else if (sec) {
-          var sr = root.rectOf(sec)
-          var start = root.vertical ? sr.y : sr.x
-          var len = root.vertical ? sr.height : sr.width
+          let sr = root.rectOf(sec)
+          let start = root.vertical ? sr.y : sr.x
+          let len = root.vertical ? sr.height : sr.width
           pos = name === "centerBegin" ? start + len : name === "center" ? start + len / 2 : start
         } else continue
         out.push({ section: name, index: 0, pos: pos })
         continue
       }
-      for (var k = 0; k < list.length; k++) {
-        var before = k === 0 ? list[k].start : (list[k - 1].end + list[k].start) / 2
+      for (let k = 0; k < list.length; k++) {
+        let before = k === 0 ? list[k].start : (list[k - 1].end + list[k].start) / 2
         out.push({ section: name, index: list[k].index, pos: before })
       }
-      var last = list[list.length - 1]
+      let last = list[list.length - 1]
       out.push({ section: name, index: last.index + 1, pos: last.end })
     }
     return out
@@ -155,15 +156,15 @@ Item {
   function computeTarget(p) {
     var found = root.scan()
     var overTray = false
-    for (var t = 0; t < found.trays.length; t++) {
+    for (let t = 0; t < found.trays.length; t++) {
       if (root.contains(root.rectOf(found.trays[t]), p)) overTray = true
     }
     var list = root.candidates(found, overTray)
     if (overTray) list = list.filter(function(c) { return c.section === "tray" })
     var best = null
     var at = root.along(p)
-    for (var i = 0; i < list.length; i++) {
-      var d = Math.abs(list[i].pos - at)
+    for (let i = 0; i < list.length; i++) {
+      let d = Math.abs(list[i].pos - at)
       if (!best || d < best.d) best = { d: d, c: list[i] }
     }
     return best ? best.c : null

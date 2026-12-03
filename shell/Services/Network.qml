@@ -67,7 +67,7 @@ Singleton {
   property var heldRows: []
   readonly property var networks: Model.sortRows(root.mapNetworks(root.nativeNetworks), root.heldRows)
   readonly property var activeNetwork: {
-    for (var i = 0; i < root.networks.length; i++) {
+    for (let i = 0; i < root.networks.length; i++) {
       if (root.networks[i].connected) return root.networks[i]
     }
     return null
@@ -137,8 +137,8 @@ Singleton {
   // --- rows -------------------------------------------------------------------
 
   function findDevice(type) {
-    for (var i = 0; i < root.devices.length; i++) {
-      var d = root.devices[i]
+    for (let i = 0; i < root.devices.length; i++) {
+      let d = root.devices[i]
       if (d && d.type === type) return d
     }
     return null
@@ -157,13 +157,13 @@ Singleton {
   function mapNetworks(list) {
     var out = []
     var seen = {}
-    for (var i = 0; i < list.length; i++) {
-      var n = list[i]
+    for (let i = 0; i < list.length; i++) {
+      let n = list[i]
       if (!n) continue
-      var name = String(n.name || "")
+      let name = String(n.name || "")
       if (name === "" || seen[name]) continue
       seen[name] = true
-      var s = Number(n.signalStrength) || 0
+      let s = Number(n.signalStrength) || 0
       out.push({
         ssid: name,
         name: name,
@@ -188,14 +188,14 @@ Singleton {
   // The live WifiNetwork for an SSID, or null. Resolve it at the moment of use.
   function networkForSsid(ssid) {
     var list = root.nativeNetworks
-    for (var i = 0; i < list.length; i++) {
+    for (let i = 0; i < list.length; i++) {
       if (list[i] && String(list[i].name) === ssid) return list[i]
     }
     return null
   }
 
   function rowForSsid(ssid) {
-    for (var i = 0; i < root.networks.length; i++) {
+    for (let i = 0; i < root.networks.length; i++) {
       if (root.networks[i].ssid === ssid) return root.networks[i]
     }
     return null
@@ -415,7 +415,7 @@ Singleton {
   onNetworksChanged: {
     if (root.actionKind === "forget" && root.actionSsid !== "" && !root.rowForSsid(root.actionSsid)) root.endAction()
     if (root.actionKind === "hidden" && root.actionSsid !== "") {
-      var row = root.rowForSsid(root.actionSsid)
+      let row = root.rowForSsid(root.actionSsid)
       if (row && row.connected) root.endAction()
     }
   }

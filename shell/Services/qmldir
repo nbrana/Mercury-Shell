@@ -18,3 +18,5 @@ singleton Media 1.0 Media.qml
 singleton Battery 1.0 Battery.qml
 singleton Toggles 1.0 Toggles.qml
 singleton Updates 1.0 Updates.qml
+singleton Dropbox 1.0 Dropbox.qml
+singleton Elsewhen 1.0 Elsewhen.qml

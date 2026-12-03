@@ -30,11 +30,11 @@ Singleton {
     if (fields.length < 5) return
     // user nice system idle iowait irq softirq steal: idle time is idle + iowait.
     var total = 0
-    for (var i = 0; i < Math.min(fields.length, 8); i++) total += fields[i]
+    for (let i = 0; i < Math.min(fields.length, 8); i++) total += fields[i]
     var idle = fields[3] + fields[4]
     if (root._last) {
-      var dt = total - root._last.total
-      var di = idle - root._last.idle
+      let dt = total - root._last.total
+      let di = idle - root._last.idle
       root.cpu = dt > 0 ? Math.round(100 * (1 - di / dt)) : root.cpu
     }
     root._last = { total: total, idle: idle }
@@ -45,8 +45,8 @@ Singleton {
     var total = 0
     var available = 0
     var lines = String(text).split("\n")
-    for (var i = 0; i < lines.length; i++) {
-      var m = lines[i].match(/^(MemTotal|MemAvailable):\s+(\d+)/)
+    for (let i = 0; i < lines.length; i++) {
+      let m = lines[i].match(/^(MemTotal|MemAvailable):\s+(\d+)/)
       if (!m) continue
       if (m[1] === "MemTotal") total = Number(m[2]) * 1024
       else available = Number(m[2]) * 1024

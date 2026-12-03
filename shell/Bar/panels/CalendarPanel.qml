@@ -1,10 +1,3 @@
-pragma ComponentBehavior: Bound
-
-import QtQuick
-import Quickshell
-import qs.Commons
-import qs.Ui
-
 // The clock's calendar (port of omarchy/shell/plugins/panels/clock/Panel.qml), id
 // "calendar". A read-out, not a picker: today is the only marked day; what moves is the
 // month on screen.
@@ -18,6 +11,14 @@ import qs.Ui
 // rows, Enter on the hero goes to today and on the week header flips the week start;
 // [ and ] step a month, { and } a year, t today, w week start. Esc closes, Tab moves on.
 // Hosted by ClockWidget, which passes `settings` (its bar entry).
+
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import qs.Commons
+import qs.Ui
+
 PanelPopup {
   id: panel
 
@@ -36,7 +37,7 @@ PanelPopup {
   readonly property int weekStart: panel.normalizedWeekStart(panel.settings ? panel.settings.weekStartDay : null, Qt.locale().firstDayOfWeek)
   readonly property var weekdays: {
     var out = []
-    for (var i = 0; i < 7; i++) out.push((panel.weekStart + i) % 7)
+    for (let i = 0; i < 7; i++) out.push((panel.weekStart + i) % 7)
     return out
   }
   readonly property string todayKey: panel.dateKey(panel.today.getFullYear(), panel.today.getMonth(), panel.today.getDate())
@@ -70,7 +71,7 @@ PanelPopup {
       if (typeof v === "number") return isFinite(v) ? ((Math.round(v) % 7) + 7) % 7 : null
       var t = String(v).trim().toLowerCase()
       if (t === "") return null
-      for (var i = 0; i < 7; i++) {
+      for (let i = 0; i < 7; i++) {
         if (panel.weekdayNames[i] === t || panel.weekdayNames[i].substr(0, 3) === t) return i
       }
       var n = parseInt(t, 10)
@@ -96,20 +97,20 @@ PanelPopup {
     var leading = (new Date(Date.UTC(year, month, 1)).getUTCDay() - start + 7) % 7
     var cursor = new Date(Date.UTC(year, month, 1 - leading))
     var out = []
-    for (var w = 0; w < 6; w++) {
-      var days = []
-      var thursday = null
-      for (var i = 0; i < 7; i++) {
-        var y = cursor.getUTCFullYear()
-        var m = cursor.getUTCMonth()
-        var d = cursor.getUTCDate()
-        var wd = cursor.getUTCDay()
+    for (let w = 0; w < 6; w++) {
+      let days = []
+      let thursday = null
+      for (let i = 0; i < 7; i++) {
+        let y = cursor.getUTCFullYear()
+        let m = cursor.getUTCMonth()
+        let d = cursor.getUTCDate()
+        let wd = cursor.getUTCDay()
         if (wd === 4) thursday = { year: y, month: m, day: d }
-        var key = panel.dateKey(y, m, d)
+        let key = panel.dateKey(y, m, d)
         days.push({ key: key, day: d, inMonth: m === month && y === year, weekend: wd === 0 || wd === 6, today: key === todayKey })
         cursor.setUTCDate(cursor.getUTCDate() + 1)
       }
-      var a = thursday || { year: year, month: month, day: 1 }
+      let a = thursday || { year: year, month: month, day: 1 }
       out.push({ week: panel.isoWeek(a.year, a.month, a.day), days: days })
     }
     return out

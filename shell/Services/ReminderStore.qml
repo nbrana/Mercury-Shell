@@ -48,8 +48,8 @@ Singleton {
   function sanitize(data) {
     var out = []
     if (!Array.isArray(data)) return out
-    for (var i = 0; i < data.length; i++) {
-      var item = data[i]
+    for (let i = 0; i < data.length; i++) {
+      let item = data[i]
       if (item && typeof item.id === "string" && typeof item.text === "string" && typeof item.at === "number")
         out.push({ id: item.id, text: item.text, at: item.at })
     }
@@ -68,7 +68,7 @@ Singleton {
     var due = root.items.filter(function (item) { return item.at <= now })
     if (due.length === 0) return
     root.setItems(root.items.filter(function (item) { return item.at > now }))
-    for (var i = 0; i < due.length; i++)
+    for (let i = 0; i < due.length; i++)
       Util.run(["notify-send", "--app-name=Mercury", "--", "Reminder", due[i].text])
   }
 

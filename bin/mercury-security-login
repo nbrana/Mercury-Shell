@@ -1,30 +1,29 @@
 #!/usr/bin/env bash
-# Passwordless login: a disk key placed in the boot image, so the machine starts without the disk password.
-# Not ported. Omarchy's setup (omarchy-setup-security-passwordless-login, about 700 lines) rewrites the
-# boot image and runs sudo itself. This script only reports whether the disk is set up for it.
-# Usage: mercury-security-login [status]
+# Passwordless login, for the bar's indicator and scripts. The real work is in
+# mercury-setup-passwordless-login (enable, disable, status); this wraps it with the verbs the
+# indicator uses:
+#   active   exit 0 when passwordless login is on (always or counted), 1 when it is off (read-only)
+#   status   print the state (read-only)
+#   off      turn it off (needs sudo: run it in a terminal; the indicator does)
+# Usage: mercury-security-login [status | active | off]
 set -euo pipefail
 
-if (( $# > 1 )) || [[ ${1:-status} != status ]]; then
-  echo "Usage: mercury-security-login [status]" >&2
+usage() {
+  echo "Usage: mercury-security-login [status | active | off]" >&2
   exit 2
-fi
+}
 
-keyfiles=""
-if [[ -r /etc/crypttab ]]; then
-  keyfiles=$(grep -v '^[[:space:]]*#' /etc/crypttab | grep -E '[[:space:]]/[^[:space:]]+' || true)
-fi
+STATE=/var/lib/mercury/passwordless-login.conf
+(( $# == 1 )) || usage
 
-if [[ -n $keyfiles ]]; then
-  echo "crypttab entries that use a key file (check whether it is the boot-image key):"
-  echo "$keyfiles"
-else
-  echo "No key-file entries in /etc/crypttab."
-fi
-
-cat <<'NOTE'
-
-Turning passwordless login on or off is not ported. On an Omarchy install, see chapter 48 of the
-manual, then use Setup > Security > Passwordless Login or the omarchy-setup-security-passwordless-login
-command. It leaves the disk unprotected if the machine is stolen, so turn it on only while you need it.
-NOTE
+case $1 in
+  active)
+    MODE=""
+    # shellcheck disable=SC1090
+    [[ -r $STATE ]] && source "$STATE"
+    [[ -n ${MODE:-} && ${MODE:-} != off ]]
+    ;;
+  status) mercury-setup-passwordless-login status ;;
+  off) mercury-setup-passwordless-login disable ;;
+  *) usage ;;
+esac

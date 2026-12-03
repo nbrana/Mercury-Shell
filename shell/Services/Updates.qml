@@ -35,7 +35,7 @@ Singleton {
       root.checking = false
       root.lastChecked = new Date()
       if (code === 0) {
-        var n = parseInt(String(out).trim(), 10)
+        let n = parseInt(String(out).trim(), 10)
         root.count = isNaN(n) ? 0 : n
         root.missing = false
       } else if (code === 1) {

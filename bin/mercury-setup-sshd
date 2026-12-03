@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Install OpenSSH and turn on the SSH server (sshd) now and at boot. Needs sudo, so the menu runs
+# it in a terminal. Turn it off with mercury-remove-security sshd.
+# Usage: mercury-setup-sshd [--dry-run]
+# Exit: 0 done (or would be), 1 failed, 2 usage.
+set -euo pipefail
+
+dry_run=0
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry_run=1 ;;
+  *) echo "Usage: mercury-setup-sshd [--dry-run]" >&2; exit 2 ;;
+esac
+
+if (( dry_run )); then
+  echo "would run: mercury-pkg-add openssh"
+  echo "would run: sudo systemctl enable --now sshd"
+  exit 0
+fi
+
+mercury-pkg-add openssh
+sudo systemctl enable --now sshd
+echo "sshd is running. Connect with: ssh $USER@$(uname -n)"

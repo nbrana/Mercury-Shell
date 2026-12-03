@@ -48,7 +48,7 @@ PanelPopup {
     : []
   readonly property bool privacyClosed: {
     var list = panel.status && panel.status.controls ? panel.status.controls : []
-    for (var i = 0; i < list.length; i++) if (list[i].name === "privacy" && list[i].value === 1) return true
+    for (let i = 0; i < list.length; i++) if (list[i].name === "privacy" && list[i].value === 1) return true
     return false
   }
   readonly property string shownDevice: panel.selectedDevice !== "" ? panel.selectedDevice
@@ -148,13 +148,13 @@ PanelPopup {
   function setLocal(name, value) {
     if (!panel.status) return
     var copy = JSON.parse(JSON.stringify(panel.status))
-    for (var i = 0; i < copy.controls.length; i++) if (copy.controls[i].name === name) copy.controls[i].value = value
+    for (let i = 0; i < copy.controls.length; i++) if (copy.controls[i].name === name) copy.controls[i].value = value
     panel.status = copy
   }
 
   function write(name, value, final) {
     var next = {}
-    for (var key in panel.pending) next[key] = panel.pending[key]
+    for (let key in panel.pending) next[key] = panel.pending[key]
     next[name] = value
     panel.pending = next
     if (final) {
@@ -172,7 +172,7 @@ PanelPopup {
     if (thenRefresh) panel.refreshAfter = true
     if (panel.busy) return
     var args = []
-    for (var key in panel.pending) args.push(key + "=" + Math.round(panel.pending[key]))
+    for (let key in panel.pending) args.push(key + "=" + Math.round(panel.pending[key]))
     if (args.length === 0) {
       if (panel.refreshAfter) {
         panel.refreshAfter = false

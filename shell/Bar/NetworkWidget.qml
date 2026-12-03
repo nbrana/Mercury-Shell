@@ -1,11 +1,12 @@
+// Network chip (Omarchy's network widget): Ethernet, Wi-Fi strength, or off, tinted
+// with the warning colour behind a captive portal or with limited connectivity. Left
+// click opens the panel; right and middle do nothing, as in Omarchy.
+
 import QtQuick
 import qs.Services
 import qs.Commons
 import "Glyphs.js" as Glyphs
 
-// Network chip (Omarchy's network widget): Ethernet, Wi-Fi strength, or off, tinted
-// with the warning colour behind a captive portal or with limited connectivity. Left
-// click opens the panel; right and middle do nothing, as in Omarchy.
 StatusButton {
   id: root
 

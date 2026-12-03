@@ -1,10 +1,11 @@
+// Bluetooth chip (Omarchy's bluetooth widget). Left click opens the panel, right click
+// switches the adapter on or off. Hidden when the machine has no adapter.
+
 import QtQuick
 import qs.Services
 import qs.Commons
 import "Glyphs.js" as Glyphs
 
-// Bluetooth chip (Omarchy's bluetooth widget). Left click opens the panel, right click
-// switches the adapter on or off. Hidden when the machine has no adapter.
 StatusButton {
   id: root
 

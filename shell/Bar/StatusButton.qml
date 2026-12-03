@@ -1,7 +1,3 @@
-import QtQuick
-import qs.Commons
-import qs.Ui
-
 // A bar chip: one glyph and optional text, the base of most bar widgets.
 //
 // Panels: with panelId set, a left click (and a middle click when middleOpensPanel)
@@ -23,6 +19,11 @@ import qs.Ui
 //   togglePanel(), openPanel(), closePanel()
 // Signals: primaryClicked() (left), secondaryClicked() (right), middleClicked(),
 //   scrolled(int steps): +1 per wheel notch up, -1 down; touchpad deltas accumulate.
+
+import QtQuick
+import qs.Commons
+import qs.Ui
+
 Rectangle {
   id: chip
 
@@ -98,7 +99,7 @@ Rectangle {
     if (!p) return
     if ("bar" in p) p.bar = chip.bar
     if ("anchorItem" in p) p.anchorItem = chip
-    for (var key in chip.panelProperties) {
+    for (let key in chip.panelProperties) {
       if (key in p) p[key] = chip.panelProperties[key]
     }
   }

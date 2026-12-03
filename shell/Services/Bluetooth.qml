@@ -93,8 +93,8 @@ Singleton {
 
   function deviceFor(address) {
     if (!address) return null
-    for (var i = 0; i < root.allDevices.length; i++) {
-      var d = root.allDevices[i]
+    for (let i = 0; i < root.allDevices.length; i++) {
+      let d = root.allDevices[i]
       if (d && String(d.address) === address) return d
     }
     return null
@@ -121,7 +121,7 @@ Singleton {
   function setPending(address, action) {
     if (!address) return
     var next = {}
-    for (var key in root.pendingActions) next[key] = root.pendingActions[key]
+    for (let key in root.pendingActions) next[key] = root.pendingActions[key]
     if (action) next[address] = action
     else delete next[address]
     root.pendingActions = next
@@ -131,9 +131,9 @@ Singleton {
   // Moves each in-flight action on when BlueZ reports the step done: a fresh pairing gets
   // trusted, then connected; a finished connection hands its audio to PipeWire's default.
   function syncPending() {
-    for (var address in root.pendingActions) {
-      var action = root.pendingActions[address]
-      var d = root.deviceFor(address)
+    for (let address in root.pendingActions) {
+      let action = root.pendingActions[address]
+      let d = root.deviceFor(address)
       if (action === "pairing") {
         if (d && (d.paired || d.bonded)) {
           d.trusted = true
@@ -233,13 +233,23 @@ Singleton {
     var address = root.normalizedAddress(device.address)
     var label = String(device.name || "").toLowerCase()
     var nodes = Pipewire.nodes ? Pipewire.nodes.values : []
-    for (var i = 0; i < nodes.length; i++) {
-      var n = nodes[i]
+    for (let i = 0; i < nodes.length; i++) {
+      let n = nodes[i]
       if (!n || !n.isSink || n.isStream) continue
-      var p = n.ready && n.properties ? n.properties : {}
-      var text = [n.name, n.description, n.nickname, p["api.bluez5.address"], p["device.description"], p["device.alias"]].join(" ").toLowerCase()
-      if (address !== "" && root.normalizedAddress(text).indexOf(address) !== -1) return n
-      if (label !== "" && text.indexOf(label) !== -1 && String(n.name).indexOf("bluez") === 0) return n
+      let p = n.ready && n.properties ? n.properties : {}
+      // Each field is tested on its own so two fields cannot join into a false match.
+      let fields = [n.name, n.description, n.nickname, p["api.bluez5.address"], p["device.description"], p["device.alias"]]
+      if (address !== "") {
+        for (let f = 0; f < fields.length; f++) {
+          if (root.normalizedAddress(fields[f]) === address) return n
+        }
+      }
+      // Name-only fallback, restricted to BlueZ sinks.
+      if (label !== "" && String(n.name).indexOf("bluez") === 0) {
+        for (let g = 0; g < fields.length; g++) {
+          if (String(fields[g] || "").toLowerCase().indexOf(label) !== -1) return n
+        }
+      }
     }
     return null
   }

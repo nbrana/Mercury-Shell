@@ -56,7 +56,7 @@ Item {
   function clampValue(v) {
     var out = Math.max(root.minimum, Math.min(root.maximum, v))
     if (root.snapToTicks && root.tickCount > 1) {
-      var unit = root.range / (root.tickCount - 1)
+      let unit = root.range / (root.tickCount - 1)
       out = root.minimum + Math.round((out - root.minimum) / unit) * unit
     }
     if (root.integer) out = Math.round(out)

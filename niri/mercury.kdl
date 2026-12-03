@@ -122,6 +122,10 @@ layer-rule {
     }
 }
 
+// Named workspace the dock minimises windows to (shell/Overlays/Dock.qml). A window moved
+// here is off the visible workspaces until the dock restores it.
+workspace "minimized"
+
 // Laptop lid: lock when it closes with no external display, re-check the inhibitor on open.
 switch-events {
     lid-close { spawn "mercury-power-lid" "on-close"; }
@@ -155,8 +159,7 @@ binds {
     Super+Space hotkey-overlay-title="Launcher" { spawn "qs" "-c" "mercury" "ipc" "call" "launcher" "toggle"; }
     Super+Alt+Space hotkey-overlay-title="App grid" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "grid"; }
     Super+K hotkey-overlay-title="Keybindings" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "learn.keybindings"; }
-    // Menu id "power" for now; the menu owner renames it to "system" with the System menu.
-    Super+Escape hotkey-overlay-title="System menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "power"; }
+    Super+Escape hotkey-overlay-title="System menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "system"; }
     Super+Ctrl+L hotkey-overlay-title="Lock screen" { spawn "qs" "-c" "mercury" "ipc" "call" "lock" "lock"; }
 
     // Panels from the overlays (Omarchy: clipboard, reminders and emoji keys)
@@ -179,8 +182,8 @@ binds {
 
     // Apps (Omarchy's Super+Return and Super+Shift keys)
     Super+Return hotkey-overlay-title="Terminal" { spawn "mercury-default-app-terminal"; }
-    Super+Shift+Return hotkey-overlay-title="Browser" { spawn "mercury-default-app-browser"; }
-    Super+Shift+B hotkey-overlay-title="Browser" { spawn "mercury-default-app-browser"; }
+    Super+Shift+Return hotkey-overlay-title="Browser" { spawn "mercury-default-app-browser" "launch"; }
+    Super+Shift+B hotkey-overlay-title="Browser" { spawn "mercury-default-app-browser" "launch"; }
     Super+Shift+N hotkey-overlay-title="Editor" { spawn "mercury-default-app-editor"; }
 
     // Windows (niri actions)
@@ -221,4 +224,131 @@ binds {
     Super+Tab hotkey-overlay-title="Next workspace" { focus-workspace-down; }
     Super+Shift+Tab hotkey-overlay-title="Previous workspace" { focus-workspace-up; }
     Super+Ctrl+Tab hotkey-overlay-title="Former workspace" { focus-workspace-previous; }
+    Super+I hotkey-overlay-title="Next keyboard layout" { switch-layout "next"; }
+    Super+Shift+I hotkey-overlay-title="Previous keyboard layout" { switch-layout "prev"; }
+
+    // Added for Omarchy parity (area G). Each line is documented by its title.
+    Super+A hotkey-overlay-title="Select all" { spawn "mercury-keys-send" "select-all"; }
+    Super+C hotkey-overlay-title="Copy" { spawn "mercury-keys-send" "copy"; }
+    Super+V hotkey-overlay-title="Paste" { spawn "mercury-keys-send" "paste"; }
+    Super+X hotkey-overlay-title="Cut" { spawn "mercury-keys-send" "cut"; }
+    XF86AudioNext allow-when-locked=true hotkey-overlay-title="Next track" { spawn "qs" "-c" "mercury" "ipc" "call" "media" "next"; }
+    Alt+XF86AudioPlay allow-when-locked=true hotkey-overlay-title="Next track" { spawn "qs" "-c" "mercury" "ipc" "call" "media" "next"; }
+    XF86AudioPrev allow-when-locked=true hotkey-overlay-title="Previous track" { spawn "qs" "-c" "mercury" "ipc" "call" "media" "previous"; }
+    Alt+Shift+XF86AudioPlay allow-when-locked=true hotkey-overlay-title="Previous track" { spawn "qs" "-c" "mercury" "ipc" "call" "media" "previous"; }
+    XF86AudioPlay allow-when-locked=true hotkey-overlay-title="Play or pause" { spawn "qs" "-c" "mercury" "ipc" "call" "media" "playPause"; }
+    XF86AudioPause allow-when-locked=true hotkey-overlay-title="Play or pause" { spawn "qs" "-c" "mercury" "ipc" "call" "media" "playPause"; }
+    Shift+XF86AudioPause allow-when-locked=true hotkey-overlay-title="Switch media source" { spawn "qs" "-c" "mercury" "ipc" "call" "media" "sourceNext"; }
+    Shift+XF86AudioPlay allow-when-locked=true hotkey-overlay-title="Switch media source" { spawn "qs" "-c" "mercury" "ipc" "call" "media" "sourceNext"; }
+    XF86AudioMicMute allow-when-locked=true hotkey-overlay-title="Mute microphone" { spawn "mercury-osd" "microphone" "mute"; }
+    XF86Eject allow-when-locked=true hotkey-overlay-title="Eject media" { spawn "eject"; }
+    Alt+XF86AudioRaiseVolume allow-when-locked=true hotkey-overlay-title="Volume up precise" { spawn "mercury-osd" "volume" "+1"; }
+    Alt+XF86AudioLowerVolume allow-when-locked=true hotkey-overlay-title="Volume down precise" { spawn "mercury-osd" "volume" "-1"; }
+    Shift+XF86MonBrightnessUp allow-when-locked=true hotkey-overlay-title="Brightness maximum" { spawn "mercury-osd" "brightness" "max"; }
+    Shift+XF86MonBrightnessDown allow-when-locked=true hotkey-overlay-title="Brightness minimum" { spawn "mercury-osd" "brightness" "min"; }
+    Alt+XF86MonBrightnessUp allow-when-locked=true hotkey-overlay-title="Brightness up precise" { spawn "mercury-osd" "brightness" "+1"; }
+    Alt+XF86MonBrightnessDown allow-when-locked=true hotkey-overlay-title="Brightness down precise" { spawn "mercury-osd" "brightness" "-1"; }
+    XF86KbdBrightnessUp allow-when-locked=true hotkey-overlay-title="Keyboard brightness up" { spawn "mercury-osd" "keyboard" "up"; }
+    XF86KbdBrightnessDown allow-when-locked=true hotkey-overlay-title="Keyboard brightness down" { spawn "mercury-osd" "keyboard" "down"; }
+    Ctrl+XF86MonBrightnessUp allow-when-locked=true hotkey-overlay-title="Keyboard brightness up" { spawn "mercury-osd" "keyboard" "up"; }
+    Ctrl+XF86MonBrightnessDown allow-when-locked=true hotkey-overlay-title="Keyboard brightness down" { spawn "mercury-osd" "keyboard" "down"; }
+    XF86KbdLightOnOff allow-when-locked=true hotkey-overlay-title="Keyboard backlight cycle" { spawn "mercury-osd" "keyboard" "cycle"; }
+    XF86TouchpadToggle allow-when-locked=true hotkey-overlay-title="Toggle touchpad" { spawn "mercury-input-touchpad" "toggle"; }
+    XF86TouchpadOn allow-when-locked=true hotkey-overlay-title="Enable touchpad" { spawn "mercury-input-touchpad" "on"; }
+    XF86TouchpadOff allow-when-locked=true hotkey-overlay-title="Disable touchpad" { spawn "mercury-input-touchpad" "off"; }
+    XF86PowerOff allow-when-locked=true hotkey-overlay-title="System menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "system"; }
+    XF86Calculator allow-when-locked=true hotkey-overlay-title="Calculator" { spawn "mercury-launch-app" "calculator"; }
+    Super+Shift+Space hotkey-overlay-title="Toggle top bar" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "toggle"; }
+    Super+Ctrl+I hotkey-overlay-title="Toggle locking on idle" { spawn "qs" "-c" "mercury" "ipc" "call" "idle" "toggle"; }
+    Super+Ctrl+A hotkey-overlay-title="Audio panel" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanel" "audio"; }
+    Super+Ctrl+B hotkey-overlay-title="Bluetooth panel" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanel" "bluetooth"; }
+    Super+Ctrl+D hotkey-overlay-title="Display panel" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanel" "display"; }
+    Super+Ctrl+Alt+D hotkey-overlay-title="Calendar panel" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanel" "calendar"; }
+    Super+Ctrl+Alt+E hotkey-overlay-title="World clock panel" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanel" "elsewhen"; }
+    Super+Ctrl+N hotkey-overlay-title="Network panel" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanel" "network"; }
+    Super+Ctrl+P hotkey-overlay-title="Power panel" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanel" "power"; }
+    Super+Ctrl+X hotkey-overlay-title="Agents panel" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanel" "agents"; }
+    Super+Shift+Ctrl+A hotkey-overlay-title="Start default agent" { spawn "mercury-agent" "launch"; }
+    Super+Ctrl+1 hotkey-overlay-title="Bar panel 1" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanelAt" "right" "1"; }
+    Super+Ctrl+2 hotkey-overlay-title="Bar panel 2" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanelAt" "right" "2"; }
+    Super+Ctrl+3 hotkey-overlay-title="Bar panel 3" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanelAt" "right" "3"; }
+    Super+Ctrl+4 hotkey-overlay-title="Bar panel 4" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanelAt" "right" "4"; }
+    Super+Ctrl+5 hotkey-overlay-title="Bar panel 5" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanelAt" "right" "5"; }
+    Super+Ctrl+6 hotkey-overlay-title="Bar panel 6" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanelAt" "right" "6"; }
+    Super+Ctrl+7 hotkey-overlay-title="Bar panel 7" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanelAt" "right" "7"; }
+    Super+Ctrl+8 hotkey-overlay-title="Bar panel 8" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanelAt" "right" "8"; }
+    Super+Ctrl+9 hotkey-overlay-title="Bar panel 9" { spawn "qs" "-c" "mercury" "ipc" "call" "bar" "togglePanelAt" "right" "9"; }
+    Super+Ctrl+O hotkey-overlay-title="Toggle menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "trigger.toggle"; }
+    Super+Ctrl+H hotkey-overlay-title="Hardware menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "trigger.hardware"; }
+    Super+Ctrl+T hotkey-overlay-title="Theme menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "appearance.theme"; }
+    Super+Shift+Ctrl+Space hotkey-overlay-title="Theme menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "appearance.theme"; }
+    Super+Ctrl+Space hotkey-overlay-title="Background switcher" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "appearance.background"; }
+    Super+Ctrl+W hotkey-overlay-title="Background switcher" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "appearance.background"; }
+    Super+Ctrl+S hotkey-overlay-title="Share" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "trigger.share"; }
+    Super+Comma hotkey-overlay-title="Dismiss, invoke, or focus last notification" { spawn "qs" "-c" "mercury" "ipc" "call" "notifications" "act"; }
+    Super+Shift+Comma hotkey-overlay-title="Dismiss all notifications" { spawn "qs" "-c" "mercury" "ipc" "call" "notifications" "dismissAll"; }
+    Super+Ctrl+Comma hotkey-overlay-title="Control notifications with the keyboard" { spawn "qs" "-c" "mercury" "ipc" "call" "notifications" "keyboard"; }
+    Super+Alt+Comma hotkey-overlay-title="Dismiss last notification" { spawn "qs" "-c" "mercury" "ipc" "call" "notifications" "dismissOne"; }
+    Super+Shift+Alt+Comma hotkey-overlay-title="Open notification history" { spawn "qs" "-c" "mercury" "ipc" "call" "notifications" "showHistory"; }
+    Super+Ctrl+Alt+Comma hotkey-overlay-title="Toggle silencing notifications" { spawn "qs" "-c" "mercury" "ipc" "call" "notifications" "toggleDnd"; }
+    Super+Ctrl+Alt+T hotkey-overlay-title="Show time" { spawn "mercury-niri-notify-time"; }
+    Super+Ctrl+Alt+B hotkey-overlay-title="Show battery remaining" { spawn "mercury-niri-notify-battery"; }
+    Super+Ctrl+Alt+W hotkey-overlay-title="Toggle weather" { spawn "mercury-niri-notify-weather"; }
+    Super+Ctrl+Shift+Alt+C hotkey-overlay-title="Screenrecording with no audio" { spawn "mercury-capture-screenrecord"; }
+    Alt+Print hotkey-overlay-title="Screenrecording" { spawn "qs" "-c" "mercury" "ipc" "call" "capture" "record"; }
+    Super+Print hotkey-overlay-title="Colour picker" { spawn "mercury-niri-pick-color"; }
+    Super+Ctrl+Print hotkey-overlay-title="Extract text (OCR) from screenshot" { spawn "mercury-capture-text"; }
+    Super+Ctrl+Delete hotkey-overlay-title="Toggle laptop display" { spawn "mercury-monitor-internal" "toggle"; }
+    Super+Ctrl+Alt+Delete hotkey-overlay-title="Toggle laptop display mirroring" { spawn "mercury-monitor-mirror" "toggle"; }
+    Super+Slash hotkey-overlay-title="Monitor scaling up" { spawn "mercury-monitor-scale" "up"; }
+    Super+Alt+Slash hotkey-overlay-title="Monitor scaling down" { spawn "mercury-monitor-scale" "down"; }
+    Super+Ctrl+Alt+F hotkey-overlay-title="Toggle full screen desktop" { spawn "mercury-niri-fullscreen-desktop" "toggle"; }
+    Super+Backspace hotkey-overlay-title="Toggle transparency on a window" { toggle-window-rule-opacity; }
+    Super+Shift+Backspace hotkey-overlay-title="Toggle window gaps" { spawn "mercury-niri-gaps" "toggle"; }
+    Super+Ctrl+Backspace hotkey-overlay-title="Toggle single-window square aspect" { spawn "mercury-niri-window-square" "toggle"; }
+    Super+Q hotkey-overlay-title="Close window" { close-window; }
+    Super+G hotkey-overlay-title="Toggle window grouping (tabbed column)" { toggle-column-tabbed-display; }
+    Super+Alt+G hotkey-overlay-title="Move active window out of group" { expel-window-from-column; }
+    Super+Alt+Left hotkey-overlay-title="Move window to group on left" { consume-or-expel-window-left; }
+    Super+Alt+Right hotkey-overlay-title="Move window to group on right" { consume-or-expel-window-right; }
+    Super+L hotkey-overlay-title="Cycle column width" { switch-preset-column-width; }
+    Super+Alt+L hotkey-overlay-title="Cycle window height" { switch-preset-window-height; }
+    Super+Alt+Home hotkey-overlay-title="Save window width" { spawn "mercury-niri-window-width" "save"; }
+    Super+Home hotkey-overlay-title="Restore window width" { spawn "mercury-niri-window-width" "restore"; }
+    Super+Shift+Left hotkey-overlay-title="Swap window to the left" { move-column-left; }
+    Super+Shift+Right hotkey-overlay-title="Swap window to the right" { move-column-right; }
+    Super+Shift+Up hotkey-overlay-title="Swap window up" { move-window-up; }
+    Super+Shift+Down hotkey-overlay-title="Swap window down" { move-window-down; }
+    Super+Ctrl+Shift+Left hotkey-overlay-title="Move window to left monitor" { move-window-to-monitor-left; }
+    Super+Ctrl+Shift+Right hotkey-overlay-title="Move window to right monitor" { move-window-to-monitor-right; }
+    Super+Ctrl+Shift+Up hotkey-overlay-title="Move window to up monitor" { move-window-to-monitor-up; }
+    Super+Ctrl+Shift+Down hotkey-overlay-title="Move window to down monitor" { move-window-to-monitor-down; }
+    Super+Shift+Alt+Left hotkey-overlay-title="Move workspace to left monitor" { move-workspace-to-monitor-left; }
+    Super+Shift+Alt+Right hotkey-overlay-title="Move workspace to right monitor" { move-workspace-to-monitor-right; }
+    Super+Shift+Alt+Up hotkey-overlay-title="Move workspace to up monitor" { move-workspace-to-monitor-up; }
+    Super+Shift+Alt+Down hotkey-overlay-title="Move workspace to down monitor" { move-workspace-to-monitor-down; }
+    Super+Minus hotkey-overlay-title="Shrink column" { set-column-width "-10%"; }
+    Super+Equal hotkey-overlay-title="Expand column" { set-column-width "+10%"; }
+    Super+Alt+Minus hotkey-overlay-title="Shrink column a little" { set-column-width "-5%"; }
+    Super+Alt+Equal hotkey-overlay-title="Expand column a little" { set-column-width "+5%"; }
+    Super+Ctrl+Minus hotkey-overlay-title="Shrink column a lot" { set-column-width "-25%"; }
+    Super+Ctrl+Equal hotkey-overlay-title="Expand column a lot" { set-column-width "+25%"; }
+    Super+Shift+Minus hotkey-overlay-title="Shrink window height" { set-window-height "-10%"; }
+    Super+Shift+Equal hotkey-overlay-title="Expand window height" { set-window-height "+10%"; }
+    Super+WheelScrollDown hotkey-overlay-title="Scroll workspace forward" { focus-workspace-down; }
+    Super+WheelScrollUp hotkey-overlay-title="Scroll workspace backward" { focus-workspace-up; }
+    Alt+Tab hotkey-overlay-title="Focus previous window" { focus-window-previous; }
+    Ctrl+Alt+Tab hotkey-overlay-title="Focus on next monitor" { focus-monitor-next; }
+    Ctrl+Alt+Shift+Tab hotkey-overlay-title="Focus on previous monitor" { focus-monitor-previous; }
+    Super+S hotkey-overlay-title="Toggle scratchpad" { spawn "mercury-niri-scratchpad" "toggle"; }
+    Super+Alt+S hotkey-overlay-title="Move window to scratchpad" { spawn "mercury-niri-scratchpad" "move"; }
+    Super+Grave hotkey-overlay-title="Toggle Quake console" { spawn "mercury-niri-console" "toggle"; }
+    Super+Shift+Grave hotkey-overlay-title="Move window to Quake console" { spawn "mercury-niri-console" "move"; }
+    Super+M hotkey-overlay-title="Minimize window to the dock" { spawn "qs" "-c" "mercury" "ipc" "call" "dock" "minimize"; }
+    Super+Shift+F hotkey-overlay-title="File manager" { spawn "mercury-launch-app" "files"; }
+    Super+Shift+Q hotkey-overlay-title="Calculator" { spawn "mercury-launch-app" "calculator"; }
+    Super+Shift+O hotkey-overlay-title="Obsidian" { spawn "mercury-launch-app" "obsidian"; }
+    Super+Shift+T hotkey-overlay-title="Activity" { spawn "mercury-launch-app" "activity"; }
+    Super+Alt+Return hotkey-overlay-title="Tmux" { spawn "mercury-launch-app" "tmux"; }
+    Super+Shift+Alt+B hotkey-overlay-title="Browser (private)" { spawn "mercury-default-app-browser" "launch" "--private"; }
 }

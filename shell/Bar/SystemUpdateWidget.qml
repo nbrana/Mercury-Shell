@@ -1,14 +1,15 @@
+// Pending system updates badge (Omarchy's system-update widget), from Services Updates.
+// Shown only while updates are pending. Left click runs mercury-update-run in a terminal
+// (xdg-terminal-exec) and re-checks when it finishes; right click checks again now.
+// Hidden when checkupdates (pacman-contrib) is missing; the tooltip of the Update menu
+// says how to install it. The service owns the `updates` IPC target, not this widget.
+
 import QtQuick
 import Quickshell
 import qs.Commons
 import qs.Services
 import "Glyphs.js" as Glyphs
 
-// Pending system updates badge (Omarchy's system-update widget), from Services Updates.
-// Shown only while updates are pending. Left click runs mercury-update-run in a terminal
-// (xdg-terminal-exec) and re-checks when it finishes; right click checks again now.
-// Hidden when checkupdates (pacman-contrib) is missing; the tooltip of the Update menu
-// says how to install it. The service owns the `updates` IPC target, not this widget.
 StatusButton {
   id: root
 

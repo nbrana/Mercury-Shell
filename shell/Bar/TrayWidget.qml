@@ -1,14 +1,3 @@
-pragma ComponentBehavior: Bound
-
-import QtQuick
-import QtQuick.Effects
-import Quickshell
-import Quickshell.Services.SystemTray
-import qs.Commons
-import qs.Ui
-import "panels"
-import "Glyphs.js" as Glyphs
-
 // The system tray with its drawer (port of omarchy/shell/plugins/bar/widgets/Tray.qml).
 // Pinned items sit on the bar; the others wait in a drawer behind a chevron that slides
 // open while the pointer is over it. Hidden items never show. Bar widgets placed in the
@@ -26,6 +15,18 @@ import "Glyphs.js" as Glyphs
 // LocalSend, and Dropbox while the dropbox widget is on the bar.
 // The drawer opens toward the middle of the bar: rightwards in the left section,
 // leftwards elsewhere. A vertical bar stacks it.
+
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Effects
+import Quickshell
+import Quickshell.Services.SystemTray
+import qs.Commons
+import qs.Ui
+import "panels"
+import "Glyphs.js" as Glyphs
+
 Item {
   id: root
 
@@ -72,7 +73,7 @@ Item {
   readonly property bool sectionPanelOpen: {
     if (!root.bar || !root.bar.activePanel || root.sectionEntries.length === 0) return false
     var p = PanelRegistry.find(root.bar.activePanel, root.bar)
-    for (var it = p ? p.anchorItem : null; it; it = it.parent) {
+    for (let it = p ? p.anchorItem : null; it; it = it.parent) {
       if (it === slotsGrid) return true
     }
     return false
@@ -87,10 +88,10 @@ Item {
 
   function layoutHas(id) {
     var layout = root.bar && root.bar.layout ? root.bar.layout : {}
-    for (var s in layout) {
-      var list = layout[s]
+    for (let s in layout) {
+      let list = layout[s]
       if (!Array.isArray(list)) continue
-      for (var i = 0; i < list.length; i++) {
+      for (let i = 0; i < list.length; i++) {
         if (list[i] && list[i].id === id) return true
       }
     }
@@ -114,8 +115,8 @@ Item {
   function bucket(kind) {
     var out = []
     var list = root.trayItems
-    for (var i = 0; i < list.length; i++) {
-      var item = list[i]
+    for (let i = 0; i < list.length; i++) {
+      let item = list[i]
       if (!item || item.status === Status.Passive || root.ownedElsewhere(item)) continue
       if (kind === "all" || root.classify(item) === kind) out.push(item)
     }

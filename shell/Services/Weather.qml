@@ -133,7 +133,7 @@ Singleton {
     var name = typeof loc === "string" ? loc.trim() : (loc && loc.name ? String(loc.name).trim() : "")
     if (name !== "") {
       if (root.geocodedName && root.geocodedName.query === name) {
-        var g = root.geocodedName
+        let g = root.geocodedName
         return { name: g.name, latitude: g.latitude, longitude: g.longitude, country: g.country, auto: false }
       }
       return null
@@ -184,8 +184,8 @@ Singleton {
     Util.capture(["curl", "-fsS", "--max-time", "5", "-A", root.userAgent, "https://ipinfo.io/json"], function(out, code) {
       var place = null
       try {
-        var d = JSON.parse(out)
-        var parts = String(d.loc || "").split(",")
+        let d = JSON.parse(out)
+        let parts = String(d.loc || "").split(",")
         if (parts.length === 2 && isFinite(Number(parts[0])) && isFinite(Number(parts[1])))
           place = { name: String(d.city || ""), latitude: Number(parts[0]), longitude: Number(parts[1]), country: String(d.country || "") }
       } catch (e) {
@@ -198,7 +198,7 @@ Singleton {
       }
       Util.capture(["curl", "-fsS", "--max-time", "5", "-A", root.userAgent, "https://ipapi.co/json/"], function(out2, code2) {
         try {
-          var d2 = JSON.parse(out2)
+          let d2 = JSON.parse(out2)
           if (isFinite(Number(d2.latitude)) && isFinite(Number(d2.longitude)) && d2.latitude !== null)
             root.detected = { name: String(d2.city || ""), latitude: Number(d2.latitude), longitude: Number(d2.longitude), country: String(d2.country_code || d2.country || "") }
         } catch (e) {
@@ -220,10 +220,10 @@ Singleton {
     Util.capture(["curl", "-fsS", "--max-time", "6", "-A", root.userAgent, url], function(out, code) {
       var list = []
       try {
-        var results = JSON.parse(out).results
-        var n = Array.isArray(results) ? Math.min(results.length, 8) : 0
-        for (var i = 0; i < n; i++) {
-          var r = results[i]
+        let results = JSON.parse(out).results
+        let n = Array.isArray(results) ? Math.min(results.length, 8) : 0
+        for (let i = 0; i < n; i++) {
+          let r = results[i]
           if (!r || !r.name || !isFinite(Number(r.latitude)) || !isFinite(Number(r.longitude))) continue
           list.push({
             name: String(r.name),
@@ -307,8 +307,8 @@ Singleton {
     var daily = data.daily || {}
     var times = Array.isArray(daily.time) ? daily.time : []
     var list = []
-    for (var i = 0; i < Math.min(times.length, 7); i++) {
-      var wmo = daily.weather_code ? Number(daily.weather_code[i]) : 0
+    for (let i = 0; i < Math.min(times.length, 7); i++) {
+      let wmo = daily.weather_code ? Number(daily.weather_code[i]) : 0
       list.push({
         date: String(times[i]),
         dayName: root.dayName(times[i], i),
@@ -336,8 +336,8 @@ Singleton {
     var u = "°" + root.unit
     var lines = [root.temp + u + "  " + root.condition + " (feels like " + root.feelsLike + u + ")",
       "Wind " + root.wind + ", humidity " + root.humidity]
-    for (var i = 0; i < root.forecast.length; i++) {
-      var d = root.forecast[i]
+    for (let i = 0; i < root.forecast.length; i++) {
+      let d = root.forecast[i]
       lines.push(d.dayName + ": " + d.condition + ", " + d.max + "° / " + d.min + "°"
         + (d.rainChance > 0 ? ", " + d.rainChance + "% rain" : ""))
     }

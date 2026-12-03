@@ -41,7 +41,7 @@ Item {
     var b = { x: Infinity, y: Infinity }
     var right = -Infinity
     var bottom = -Infinity
-    for (var i = 0; i < map.rects.length; i++) {
+    for (let i = 0; i < map.rects.length; i++) {
       b.x = Math.min(b.x, map.rects[i].x)
       b.y = Math.min(b.y, map.rects[i].y)
       right = Math.max(right, map.rects[i].x + map.rects[i].w)

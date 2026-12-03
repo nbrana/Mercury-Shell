@@ -95,7 +95,7 @@ Item {
     var keep = root.selected ? root.selected.value : root.preselect
     root.items = Model.parseRows(text)
     var at = 0
-    for (var i = 0; i < root.items.length; i++) {
+    for (let i = 0; i < root.items.length; i++) {
       if (root.items[i].value === keep) at = i
     }
     root.selectedIndex = at

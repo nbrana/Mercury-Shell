@@ -1,13 +1,14 @@
-import QtQuick
-import qs.Services
-import qs.Commons
-import "Glyphs.js" as Glyphs
-
 // Battery chip (Omarchy's power widget), or the power-profile glyph on a machine with
 // no battery. Left click opens the power panel. Right click toggles the battery
 // percentage beside the glyph (widget setting `showPercentage`, saved on the bar entry
 // with bar.setWidgetSetting). The glyph turns urgent at Battery.lowThreshold while
 // discharging. Vertical bars put the percentage under the glyph.
+
+import QtQuick
+import qs.Services
+import qs.Commons
+import "Glyphs.js" as Glyphs
+
 StatusButton {
   id: root
 

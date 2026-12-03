@@ -1,0 +1,386 @@
+#!/usr/bin/env bash
+# mercury-agent: AI agent accounts, the default agent and local ollama models, for the agents
+# bar widget and panel (Bar/AgentsWidget.qml, Bar/panels/AgentsPanel.qml). Port of Omarchy's
+# agent accounts (omarchy-agent-account-*) and default agent (omarchy-default-agent), kept in
+# Mercury's own files; it calls no omarchy-* script.
+#   status                              JSON for the panel: default agent, agents with their
+#                                       accounts, and local ollama models
+#   default [claude|codex|local:MODEL]  prints the default agent, or sets it (a local model
+#                                       runs in ollama; the default is saved in shell.json)
+#   account list [AGENT]                lines: agent, name, active (0|1), home directory
+#   account add AGENT NAME              a new account with its own home directory
+#   account remove AGENT NAME [--purge] forget an account; --purge also deletes its home
+#   account rename AGENT OLD NEW        rename an account and its home directory
+#   account use AGENT NAME              the account new sessions of AGENT start on
+#   launch [AGENT [NAME]]               open AGENT (default: the default agent) in a terminal,
+#                                       on NAME (default: the active account)
+#   model start|stop MODEL              load into memory, or unload, a local ollama model
+# Accounts live in ~/.local/state/mercury/agents (accounts.tsv, active.tsv); each account's
+# home is ~/.local/share/mercury/agents/AGENT/NAME, given to the agent through its own
+# variable (CLAUDE_CONFIG_DIR, CODEX_HOME). --dry-run prints what would change and writes nothing.
+set -euo pipefail
+
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/mercury/agents"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/mercury/agents"
+ACCOUNTS="$STATE_DIR/accounts.tsv"
+ACTIVE="$STATE_DIR/active.tsv"
+OLLAMA_URL="http://127.0.0.1:11434"
+here=$(dirname "$(readlink -f "$0")")
+config="$here/mercury-config"
+
+usage() {
+  cat >&2 <<'EOF'
+Usage: mercury-agent [--dry-run] status
+       mercury-agent [--dry-run] default [claude|codex|local:MODEL]
+       mercury-agent [--dry-run] account list [AGENT]
+       mercury-agent [--dry-run] account add AGENT NAME
+       mercury-agent [--dry-run] account remove AGENT NAME [--purge]
+       mercury-agent [--dry-run] account rename AGENT OLD NEW
+       mercury-agent [--dry-run] account use AGENT NAME
+       mercury-agent [--dry-run] launch [AGENT [NAME]]
+       mercury-agent [--dry-run] model start|stop MODEL
+EOF
+  exit 2
+}
+
+# Set by the launch command: a keybind has no terminal, so its failures also become notifications.
+notify_on_die=0
+
+die() {
+  echo "mercury-agent: $*" >&2
+  if ((notify_on_die)) && command -v notify-send >/dev/null 2>&1; then
+    notify-send "Agent did not start" "$*" 2>/dev/null || true
+  fi
+  exit 1
+}
+
+dry_run=0
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=1
+  shift
+fi
+(($# >= 1)) || usage
+
+agent_known() { [[ $1 == claude || $1 == codex ]]; }
+
+agent_label() {
+  case "$1" in
+    claude) echo Claude ;;
+    codex) echo Codex ;;
+  esac
+}
+
+agent_command() {
+  case "$1" in
+    claude) echo claude ;;
+    codex) echo codex ;;
+  esac
+}
+
+# The variable that points an agent at an account's home directory.
+agent_home_var() {
+  case "$1" in
+    claude) echo CLAUDE_CONFIG_DIR ;;
+    codex) echo CODEX_HOME ;;
+  esac
+}
+
+valid_name() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$ ]]; }
+
+valid_model() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$ ]]; }
+
+need_agent() {
+  agent_known "$1" || {
+    echo "mercury-agent: unknown agent: $1 (claude or codex)" >&2
+    exit 2
+  }
+}
+
+read_file() {
+  if [[ -f $1 ]]; then cat -- "$1"; fi
+}
+
+# Replace FILE with stdin, through a temp file in the same directory.
+write_atomic() {
+  local file=$1 tmp
+  mkdir -p -- "$(dirname -- "$file")"
+  tmp=$(mktemp "$file.XXXXXX")
+  cat >"$tmp"
+  mv -f -- "$tmp" "$file"
+}
+
+account_dir() { printf '%s/%s/%s\n' "$DATA_DIR" "$1" "$2"; }
+
+active_name() {
+  read_file "$ACTIVE" | awk -F'\t' -v a="$1" '$1 == a { print $2; exit }'
+}
+
+account_exists() {
+  read_file "$ACCOUNTS" | awk -F'\t' -v a="$1" -v n="$2" '
+    $1 == a && $2 == n { found = 1 }
+    END { exit found ? 0 : 1 }'
+}
+
+default_agent() {
+  local value
+  value=$("$config" get -r agents.default 2>/dev/null || true)
+  printf '%s\n' "$value"
+}
+
+cmd_list() {
+  local filter=${1:-} agent name act
+  read_file "$ACCOUNTS" | while IFS=$'\t' read -r agent name; do
+    [[ -n ${agent:-} && -n ${name:-} ]] || continue
+    if [[ -n $filter && $agent != "$filter" ]]; then continue; fi
+    act=0
+    if [[ $(active_name "$agent") == "$name" ]]; then act=1; fi
+    printf '%s\t%s\t%s\t%s\n' "$agent" "$name" "$act" "$(account_dir "$agent" "$name")"
+  done
+}
+
+cmd_add() {
+  local agent=$1 name=$2 dir
+  valid_name "$name" || die "bad account name: $name"
+  if account_exists "$agent" "$name"; then die "$agent already has an account named $name"; fi
+  dir=$(account_dir "$agent" "$name")
+  if ((dry_run)); then
+    echo "would create $dir and add account $name to $agent"
+    return 0
+  fi
+  mkdir -p -- "$dir"
+  { read_file "$ACCOUNTS"; printf '%s\t%s\n' "$agent" "$name"; } | write_atomic "$ACCOUNTS"
+  if [[ -z $(active_name "$agent") ]]; then
+    { read_file "$ACTIVE" | awk -F'\t' -v a="$agent" '$1 != a'; printf '%s\t%s\n' "$agent" "$name"; } | write_atomic "$ACTIVE"
+  fi
+  echo "added $(agent_label "$agent") account $name"
+}
+
+cmd_remove() {
+  local agent=$1 name=$2 purge=${3:-} dir next
+  account_exists "$agent" "$name" || die "no $agent account named $name"
+  dir=$(account_dir "$agent" "$name")
+  if ((dry_run)); then
+    echo "would remove account $name from $agent${purge:+ and delete $dir}"
+    return 0
+  fi
+  read_file "$ACCOUNTS" | awk -F'\t' -v a="$agent" -v n="$name" '!($1 == a && $2 == n)' | write_atomic "$ACCOUNTS"
+  if [[ $(active_name "$agent") == "$name" ]]; then
+    next=$(read_file "$ACCOUNTS" | awk -F'\t' -v a="$agent" '$1 == a { print $2; exit }')
+    {
+      read_file "$ACTIVE" | awk -F'\t' -v a="$agent" '$1 != a'
+      if [[ -n $next ]]; then printf '%s\t%s\n' "$agent" "$next"; fi
+    } | write_atomic "$ACTIVE"
+  fi
+  if [[ $purge == --purge ]]; then
+    case "$dir" in
+      "$DATA_DIR"/*/*) rm -rf -- "$dir" ;;
+      *) die "refusing to delete $dir" ;;
+    esac
+  fi
+  echo "removed account $name from $(agent_label "$agent")"
+}
+
+cmd_rename() {
+  local agent=$1 old=$2 new=$3 src dst
+  valid_name "$new" || die "bad account name: $new"
+  account_exists "$agent" "$old" || die "no $agent account named $old"
+  if account_exists "$agent" "$new"; then die "$agent already has an account named $new"; fi
+  src=$(account_dir "$agent" "$old")
+  dst=$(account_dir "$agent" "$new")
+  if ((dry_run)); then
+    echo "would rename $old to $new for $agent"
+    return 0
+  fi
+  if [[ -e $dst ]]; then die "$dst already exists"; fi
+  if [[ -d $src ]]; then
+    mv -- "$src" "$dst"
+  else
+    mkdir -p -- "$dst"
+  fi
+  read_file "$ACCOUNTS" | awk -F'\t' -v OFS='\t' -v a="$agent" -v o="$old" -v n="$new" \
+    '$1 == a && $2 == o { $2 = n } { print }' | write_atomic "$ACCOUNTS"
+  if [[ $(active_name "$agent") == "$old" ]]; then
+    read_file "$ACTIVE" | awk -F'\t' -v OFS='\t' -v a="$agent" -v n="$new" \
+      '$1 == a { $2 = n } { print }' | write_atomic "$ACTIVE"
+  fi
+  echo "renamed $old to $new"
+}
+
+cmd_use() {
+  local agent=$1 name=$2
+  account_exists "$agent" "$name" || die "no $agent account named $name"
+  if ((dry_run)); then
+    echo "would make $name the $agent account"
+    return 0
+  fi
+  { read_file "$ACTIVE" | awk -F'\t' -v a="$agent" '$1 != a'; printf '%s\t%s\n' "$agent" "$name"; } | write_atomic "$ACTIVE"
+  echo "$(agent_label "$agent") sessions now use $name"
+}
+
+cmd_default() {
+  local value json
+  if (($# == 0)); then
+    default_agent
+    return 0
+  fi
+  (($# == 1)) || usage
+  value=$1
+  case "$value" in
+    claude | codex) ;;
+    local:*)
+      valid_model "${value#local:}" || die "bad model name: ${value#local:}"
+      ;;
+    *) usage ;;
+  esac
+  json=$(jq -cn --arg v "$value" '$v')
+  if ((dry_run)); then
+    echo "would set the default agent to $value"
+    return 0
+  fi
+  "$config" set agents.default "$json"
+  echo "default agent: $value"
+}
+
+cmd_launch() {
+  local agent=${1:-} name=${2:-} cmd dir model
+  local -a argv
+  if [[ -z $agent ]]; then agent=$(default_agent); fi
+  [[ -n $agent ]] || die "no default agent: set one with mercury-agent default"
+  if ! command -v xdg-terminal-exec >/dev/null 2>&1; then
+    die "needs xdg-terminal-exec (install xdg-terminal-exec)"
+  fi
+
+  if [[ $agent == local:* ]]; then
+    model=${agent#local:}
+    valid_model "$model" || die "bad model name: $model"
+    command -v ollama >/dev/null 2>&1 || die "needs ollama for local models"
+    argv=(ollama run "$model")
+  else
+    need_agent "$agent"
+    cmd=$(agent_command "$agent")
+    command -v "$cmd" >/dev/null 2>&1 || die "$cmd is not installed"
+    if [[ -z $name ]]; then name=$(active_name "$agent"); fi
+    argv=("$cmd")
+    if [[ -n $name ]]; then
+      account_exists "$agent" "$name" || die "no $agent account named $name"
+      dir=$(account_dir "$agent" "$name")
+      mkdir -p -- "$dir"
+      argv=(env "$(agent_home_var "$agent")=$dir" "$cmd")
+    fi
+  fi
+
+  if ((dry_run)); then
+    echo "would run in a terminal: xdg-terminal-exec ${argv[*]}"
+    return 0
+  fi
+  exec xdg-terminal-exec "${argv[@]}"
+}
+
+cmd_model() {
+  local action=$1 model=$2
+  valid_model "$model" || die "bad model name: $model"
+  case "$action" in
+    start)
+      if ((dry_run)); then
+        echo "would load $model"
+        return 0
+      fi
+      command -v curl >/dev/null 2>&1 || die "needs curl"
+      curl -sS -H 'Content-Type: application/json' \
+        --data-binary "$(jq -cn --arg m "$model" '{model: $m, keep_alive: "10m"}')" \
+        "$OLLAMA_URL/api/generate" >/dev/null || die "ollama is not answering at $OLLAMA_URL"
+      ;;
+    stop)
+      if ((dry_run)); then
+        echo "would unload $model"
+        return 0
+      fi
+      command -v ollama >/dev/null 2>&1 || die "needs ollama"
+      ollama stop "$model"
+      ;;
+    *) usage ;;
+  esac
+}
+
+# JSON for the panel. ollama is optional: without it the models list is empty.
+status_json() {
+  local default agents_json model_list running_list agent accounts inst label
+  default=$(default_agent)
+  agents_json='[]'
+  for agent in claude codex; do
+    label=$(agent_label "$agent")
+    inst=false
+    if command -v "$(agent_command "$agent")" >/dev/null 2>&1; then inst=true; fi
+    accounts=$(cmd_list "$agent" | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {name: .[1], active: (.[2] == "1"), dir: .[3]})')
+    agents_json=$(jq -c --arg id "$agent" --arg label "$label" --argjson inst "$inst" --argjson acc "$accounts" \
+      '. + [{id: $id, label: $label, installed: $inst, accounts: $acc}]' <<<"$agents_json")
+  done
+
+  model_list='[]'
+  if command -v ollama >/dev/null 2>&1; then
+    running_list=$(ollama ps 2>/dev/null | awk 'NR > 1 && $1 != "" { print $1 }' || true)
+    model_list=$(ollama list 2>/dev/null | awk 'NR > 1 && $1 != "" { print $1 }' | jq -Rsc --arg run "$running_list" '
+      ($run | split("\n")) as $r
+      | split("\n") | map(select(length > 0) | . as $n | {name: $n, running: ($r | any(. == $n))})') || model_list='[]'
+  fi
+
+  jq -cn --arg default "$default" --argjson agents "$agents_json" --argjson models "$model_list" \
+    --argjson ollama "$(command -v ollama >/dev/null 2>&1 && echo true || echo false)" \
+    '{default: $default, agents: $agents, ollama: $ollama, models: $models}'
+}
+
+case "$1" in
+  status)
+    (($# == 1)) || usage
+    status_json
+    ;;
+  default)
+    shift
+    cmd_default "$@"
+    ;;
+  account)
+    shift
+    sub=${1:-}
+    (($# >= 1)) && shift
+    case "$sub" in
+      list)
+        (($# <= 1)) || usage
+        if [[ -n ${1:-} ]]; then need_agent "$1"; fi
+        cmd_list "${1:-}"
+        ;;
+      add)
+        (($# == 2)) || usage
+        need_agent "$1"
+        cmd_add "$1" "$2"
+        ;;
+      remove)
+        (($# == 2)) || { (($# == 3)) && [[ $3 == --purge ]]; } || usage
+        need_agent "$1"
+        cmd_remove "$1" "$2" "${3:-}"
+        ;;
+      rename)
+        (($# == 3)) || usage
+        need_agent "$1"
+        cmd_rename "$1" "$2" "$3"
+        ;;
+      use)
+        (($# == 2)) || usage
+        need_agent "$1"
+        cmd_use "$1" "$2"
+        ;;
+      *) usage ;;
+    esac
+    ;;
+  launch)
+    shift
+    (($# <= 2)) || usage
+    notify_on_die=1
+    cmd_launch "$@"
+    ;;
+  model)
+    shift
+    (($# == 2)) || usage
+    cmd_model "$1" "$2"
+    ;;
+  *) usage ;;
+esac

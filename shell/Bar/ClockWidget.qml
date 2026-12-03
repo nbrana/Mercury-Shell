@@ -1,11 +1,3 @@
-pragma ComponentBehavior: Bound
-
-import QtQuick
-import Quickshell
-import qs.Commons
-import qs.Ui
-import "panels"
-
 // The bar clock (Omarchy's clock widget) and host of the calendar panel (id "calendar").
 //   Left click    the calendar: month grid, ISO weeks, month stepping, week start, year line
 //   Right click   the next label format in a fixed ring (Omarchy's presets plus your own
@@ -19,6 +11,15 @@ import "panels"
 // Older configs: clock.format / clock.formatAlt are read when the entry has none.
 // "ww" in a format is the ISO week number, which Qt's formatter does not have. Formats
 // that print seconds tick every second, the others every minute.
+
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import qs.Commons
+import qs.Ui
+import "panels"
+
 Item {
   id: root
 
@@ -53,8 +54,8 @@ Item {
   readonly property var ring: {
     var out = []
     var all = (root.vertical ? root.verticalPresets : root.horizontalPresets).concat([root.formatAlt, root.format])
-    for (var i = 0; i < all.length; i++) {
-      var f = String(all[i] || "")
+    for (let i = 0; i < all.length; i++) {
+      let f = String(all[i] || "")
       if (f !== "" && out.indexOf(f) === -1) out.push(f)
     }
     return out
@@ -85,7 +86,7 @@ Item {
     var next = root.ring[(i + 1) % root.ring.length]
     if (!next || next === root.format) return
     if (root.bar && typeof root.bar.setWidgetSetting === "function") {
-      var err = root.bar.setWidgetSetting("clock", root.formatKey, next)
+      let err = root.bar.setWidgetSetting("clock", root.formatKey, next)
       if (err === "") return
     }
     // Not on the bar layout (a custom host): fall back to the global setting.

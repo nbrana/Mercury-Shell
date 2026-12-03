@@ -33,7 +33,7 @@ Item {
     var needle = String(query || "").trim().toLowerCase()
     if (!needle) return all
     var out = []
-    for (var i = 0; i < all.length; i++)
+    for (let i = 0; i < all.length; i++)
       if (all[i].preview.toLowerCase().indexOf(needle) !== -1) out.push(all[i])
     return out
   }

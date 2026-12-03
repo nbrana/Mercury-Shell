@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Pick a wallpaper from the bundled list (mercury-background-list) and set it with
+# mercury-background-set, which keeps the lock screen and the shell in step.
+# Usage: mercury-install-background [--dry-run]
+# Exit: 0 set (or would be), 1 nothing picked or failed, 2 usage.
+set -euo pipefail
+
+dry_run=0
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry_run=1 ;;
+  *) echo "Usage: mercury-install-background [--dry-run]" >&2; exit 2 ;;
+esac
+
+mapfile -t bgs < <(mercury-background-list)
+if (( ${#bgs[@]} == 0 )); then
+  echo "No backgrounds found." >&2
+  exit 1
+fi
+
+if (( dry_run )); then
+  echo "Backgrounds: ${#bgs[@]} found"
+  echo "would pick one with mercury-pick and run: mercury-background-set <file>"
+  exit 0
+fi
+
+choice=$(mercury-pick "Background" "${bgs[@]}") || exit 1
+mercury-background-set "$choice"

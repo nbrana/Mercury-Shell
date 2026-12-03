@@ -93,7 +93,7 @@ Scope {
   function realScreenCount() {
     var n = 0
     var screens = Quickshell.screens || []
-    for (var i = 0; i < screens.length; i++) {
+    for (let i = 0; i < screens.length; i++) {
       if (screens[i] && screens[i].width > 0 && screens[i].height > 0) n++
     }
     return n

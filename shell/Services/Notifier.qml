@@ -107,7 +107,7 @@ Singleton {
     Niri.request(["focused-window"], function(win) {
       var output = ""
       if (win && win.workspace_id !== undefined) {
-        for (var i = 0; i < Niri.workspaces.length; i++)
+        for (let i = 0; i < Niri.workspaces.length; i++)
           if (Niri.workspaces[i].id === win.workspace_id) output = Niri.workspaces[i].output
       }
       service.fullscreenOutput = output
@@ -157,7 +157,7 @@ Singleton {
   readonly property int count: {
     var _ = layoutRevision
     var n = 0
-    for (var i = 0; i < toasts.count; i++) if (!leaving[toasts.get(i).key]) n++
+    for (let i = 0; i < toasts.count; i++) if (!leaving[toasts.get(i).key]) n++
     return n
   }
 
@@ -234,8 +234,8 @@ Singleton {
     if (!held.length) return
     var queue = held
     held = []
-    for (var i = 0; i < queue.length; i++) {
-      var pending = liveKeys[queue[i]]
+    for (let i = 0; i < queue.length; i++) {
+      let pending = liveKeys[queue[i]]
       if (!pending || !pending.row) continue
       pending.held = false
       service.showRow(pending.row)
@@ -276,8 +276,8 @@ Singleton {
   // Cards in the order they stand: deck by deck, front to back.
   function keyboardOrder() {
     var out = [], decks = layout.decks
-    for (var i = 0; i < decks.length; i++)
-      for (var j = 0; j < decks[i].rows.length; j++) out.push(String(decks[i].rows[j].key))
+    for (let i = 0; i < decks.length; i++)
+      for (let j = 0; j < decks[i].rows.length; j++) out.push(String(decks[i].rows[j].key))
     return out
   }
 
@@ -317,7 +317,7 @@ Singleton {
   function keepSelection(fromIndex) {
     if (!keyboardMode || rowIndexFor(keyboardKey) >= 0 && !leaving[keyboardKey]) return
     var order = keyboardOrder()
-    for (var i = Math.min(Math.max(0, fromIndex), order.length - 1); i >= 0; i--) {
+    for (let i = Math.min(Math.max(0, fromIndex), order.length - 1); i >= 0; i--) {
       if (!keyboardRejected[order[i]] && reachable(order[i])) { selectCard(order[i]); return }
     }
     stopKeyboard()
@@ -338,7 +338,7 @@ Singleton {
 
   function moveSelection(step) {
     var order = keyboardOrder()
-    for (var next = order.indexOf(keyboardKey) + step; next >= 0 && next < order.length; next += step) {
+    for (let next = order.indexOf(keyboardKey) + step; next >= 0 && next < order.length; next += step) {
       if (!keyboardRejected[order[next]] && reachable(order[next])) { selectCard(order[next]); return }
     }
   }
@@ -349,7 +349,7 @@ Singleton {
     if (!keyboardMode || reachable(keyboardKey)) return
     keyboardRejected[keyboardKey] = true
     var order = keyboardOrder()
-    for (var i = order.indexOf(keyboardKey) - 1; i >= 0; i--) {
+    for (let i = order.indexOf(keyboardKey) - 1; i >= 0; i--) {
       if (!keyboardRejected[order[i]] && reachable(order[i])) { selectCard(order[i]); return }
     }
   }
@@ -385,7 +385,7 @@ Singleton {
       stopKeyboard()
       activate(selected)
     } else if (key === Qt.Key_Delete || key === Qt.Key_Backspace || key === Qt.Key_D || key === Qt.Key_X) {
-      var at = keyboardOrder().indexOf(selected)
+      let at = keyboardOrder().indexOf(selected)
       closeToast(selected, "dismissed", true)
       keepSelection(at)
     } else if (/^[1-9]$/.test(text)) {
@@ -469,7 +469,7 @@ Singleton {
   // Taken before a change: afterwards the layout already points at the new target.
   function snapshot() {
     var snap = {}
-    for (var key in placements)
+    for (let key in placements)
       snap[key] = { y: at(key, "y"), scale: at(key, "scale"), opacity: at(key, "opacity"),
                     height: at(key, "height"), width: at(key, "width") }
     return snap
@@ -510,8 +510,8 @@ Singleton {
 
   function layoutWith(isExpanded, deckKey) {
     var rows = []
-    for (var i = 0; i < toasts.count; i++) {
-      var row = toasts.get(i)
+    for (let i = 0; i < toasts.count; i++) {
+      let row = toasts.get(i)
       if (!leaving[row.key]) rows.push(row)   // a card on its way out takes no space
     }
     return Layout.compute(rows, {
@@ -530,8 +530,8 @@ Singleton {
   readonly property var placements: {
     var out = {}
     var base = layout.placements
-    for (var k in base) out[k] = base[k]
-    for (var key in leaving) if (departures[key]) out[key] = departures[key]
+    for (let k in base) out[k] = base[k]
+    for (let key in leaving) if (departures[key]) out[key] = departures[key]
     return out
   }
 
@@ -546,7 +546,7 @@ Singleton {
   }
 
   function rowIndexFor(key) {
-    for (var i = 0; i < toasts.count; i++)
+    for (let i = 0; i < toasts.count; i++)
       if (toasts.get(i).key === key) return i
     return -1
   }
@@ -554,7 +554,7 @@ Singleton {
   // id 0 means "a new notification", not "replace the one with id 0".
   function keyForOriginal(id) {
     if (!id) return ""
-    for (var key in liveKeys)
+    for (let key in liveKeys)
       if (liveKeys[key].originalId === id && refs[key]) return key
     return ""
   }
@@ -563,10 +563,10 @@ Singleton {
   // still waiting, offering the same buttons. One on its way out is left to go.
   function keyForDuplicate(row, notification) {
     var buttons = JSON.stringify(senderActions(notification))
-    for (var key in liveKeys) {
+    for (let key in liveKeys) {
       if (leaving[key]) continue
-      var at = rowIndexFor(key)
-      var shown = liveKeys[key].row || (at >= 0 ? toasts.get(at) : null)
+      let at = rowIndexFor(key)
+      let shown = liveKeys[key].row || (at >= 0 ? toasts.get(at) : null)
       if (Store.isDuplicate(row, shown) && JSON.stringify(actionsOf(key)) === buttons) return key
     }
     return ""
@@ -594,7 +594,7 @@ Singleton {
   function handleNotification(notification) {
     // Replacements reuse the same slot, including before their first insertion.
     var known = keyForOriginal(notification.id)
-    var row = Store.snapshot(notification, known, NotificationUrgency)
+    var row = Store.snapshot(notification, known, NotificationUrgency, trustToken)
     // So does an identical copy under a new id: it takes over the card it repeats.
     var key = known || keyForDuplicate(row, notification) || nextKey()
     row.key = key
@@ -645,7 +645,7 @@ Singleton {
 
     // Only a new card waits while the deck is held; an update changes a card in place.
     if (holding() && rowIndexFor(key) < 0) {
-      var pending = liveKeys[key]
+      let pending = liveKeys[key]
       pending.row = row
       if (!pending.held) {
         pending.held = true
@@ -688,7 +688,7 @@ Singleton {
                    notification.imageChanged, notification.urgencyChanged,
                    notification.expireTimeoutChanged, notification.hintsChanged,
                    notification.actionsChanged]
-    for (var i = 0; i < signals.length; i++) signals[i].connect(schedule)
+    for (let i = 0; i < signals.length; i++) signals[i].connect(schedule)
   }
 
   // Qt.callLater: changing the model while a Repeater is building a delegate crashes.
@@ -727,7 +727,7 @@ Singleton {
         toasts.insert(0, next)
         service.arriving = ""
         // It drops in from just above where it lands, fading in on the way.
-        var landing = service.layout.placements[key]
+        let landing = service.layout.placements[key]
         snap[key] = { y: (landing ? landing.y : 0) - service.travel,
                       scale: landing ? landing.scale : 1, opacity: 0,
                       height: landing ? landing.height : 0,
@@ -761,9 +761,9 @@ Singleton {
 
   function closeToasts(keys, reason, instant) {
     var next = {}, marked = false
-    for (var k in leaving) next[k] = leaving[k]
-    for (var i = 0; i < keys.length; i++) {
-      var key = keys[i]
+    for (let k in leaving) next[k] = leaving[k]
+    for (let i = 0; i < keys.length; i++) {
+      let key = keys[i]
       if (next[key]) continue
       if (rowIndexFor(key) < 0) {
         finishClose(key, reason || "dismissed")
@@ -783,11 +783,11 @@ Singleton {
     }
     var snap = snapshot(), deckNow = deckHeight
     var staying = 0
-    for (var r = 0; r < toasts.count; r++) if (!next[toasts.get(r).key]) staying++
+    for (let r = 0; r < toasts.count; r++) if (!next[toasts.get(r).key]) staying++
     var gone = {}
-    for (var d in departures) gone[d] = departures[d]
-    for (var j = 0; j < keys.length; j++) {
-      var from = snap[keys[j]], place = placements[keys[j]]
+    for (let d in departures) gone[d] = departures[d]
+    for (let j = 0; j < keys.length; j++) {
+      let from = snap[keys[j]], place = placements[keys[j]]
       if (!next[keys[j]] || gone[keys[j]] || !from) continue
       gone[keys[j]] = { y: from.y - travel, scale: from.scale, opacity: 0,
                         height: from.height, width: from.width,
@@ -809,7 +809,7 @@ Singleton {
 
   function finishDeparted(now) {
     var keys = Object.keys(departures), waiting = false
-    for (var i = 0; i < keys.length; i++) {
+    for (let i = 0; i < keys.length; i++) {
       if (departures[keys[i]].until <= now) finishClose(keys[i], leaving[keys[i]])
       else waiting = true
     }
@@ -818,13 +818,13 @@ Singleton {
 
   function finishLeaving() {
     var keys = Object.keys(leaving)
-    for (var i = 0; i < keys.length; i++) finishClose(keys[i], leaving[keys[i]])
+    for (let i = 0; i < keys.length; i++) finishClose(keys[i], leaving[keys[i]])
   }
 
   function unmarkLeaving(key) {
     var rest = {}, stay = {}
-    for (var k in leaving) if (k !== key) rest[k] = leaving[k]
-    for (var g in departures) if (g !== key) stay[g] = departures[g]
+    for (let k in leaving) if (k !== key) rest[k] = leaving[k]
+    for (let g in departures) if (g !== key) stay[g] = departures[g]
     leaving = rest
     departures = stay
   }
@@ -853,8 +853,8 @@ Singleton {
 
   // The newest card still on screen, past any on their way out.
   function newestLive() {
-    for (var i = 0; i < toasts.count; i++) {
-      var key = String(toasts.get(i).key)
+    for (let i = 0; i < toasts.count; i++) {
+      let key = String(toasts.get(i).key)
       if (!leaving[key]) return key
     }
     return ""
@@ -890,7 +890,7 @@ Singleton {
     if (Security.parseExecArgv(row.execArgv)) return true
     var ref = refs[key]
     var actions = (ref && ref.actions) || []
-    for (var i = 0; i < Math.min(actions.length, Security.MAX_ACTIONS); i++)
+    for (let i = 0; i < Math.min(actions.length, Security.MAX_ACTIONS); i++)
       if (String(actions[i].identifier) === "default") return true
     return !!(windowForPid(row.senderPid) || Markup.hostname(row.source) || String(row.link || ""))
   }
@@ -901,13 +901,13 @@ Singleton {
   function senderActions(ref) {
     var out = []
     if (!ref || !ref.actions) return out
-    for (var i = 0; i < Math.min(ref.actions.length, Security.MAX_ACTIONS); i++) {
-      var a = ref.actions[i]
-      var identifier = String(a.identifier || "")
+    for (let i = 0; i < Math.min(ref.actions.length, Security.MAX_ACTIONS); i++) {
+      let a = ref.actions[i]
+      let identifier = String(a.identifier || "")
       if (identifier.length > Security.MAX_ACTION_ID || !identifier) continue
       // The card click already runs the default action.
       if (identifier === "default") continue
-      var label = Security.bounded(String(a.text || identifier), Security.MAX_ACTION_LABEL)
+      let label = Security.bounded(String(a.text || identifier), Security.MAX_ACTION_LABEL)
       if (/^settings$/i.test(label) || /^settings$/i.test(identifier)) continue
       out.push({ id: identifier, text: label })
     }
@@ -933,11 +933,11 @@ Singleton {
   function invokeSenderAction(key, identifier) {
     var ref = refs[key]
     if (!ref || !ref.actions) return false
-    for (var i = 0; i < Math.min(ref.actions.length, Security.MAX_ACTIONS); i++) {
+    for (let i = 0; i < Math.min(ref.actions.length, Security.MAX_ACTIONS); i++) {
       if (String(ref.actions[i].identifier) === identifier) {
         try { ref.actions[i].invoke() } catch (e) { return false }
-        var at = rowIndexFor(key)
-        var row = at >= 0 ? toasts.get(at) : {}
+        let at = rowIndexFor(key)
+        let row = at >= 0 ? toasts.get(at) : {}
         raiseFor = { pid: Number(row.senderPid || 0), source: String(row.source || ""), app: String(row.app || "") }
         raiseUntil = Date.now() + 3000
         return true
@@ -959,7 +959,7 @@ Singleton {
       var own = service.windowsForSource(service.raiseFor.source).concat(service.windowsForSource(service.raiseFor.app))
       var pid = service.raiseFor.pid
       if (pid) own = own.concat(service.openWindows().filter(function(w) { return w.pid === pid }))
-      for (var i = 0; i < own.length; i++) {
+      for (let i = 0; i < own.length; i++) {
         if (!own[i].urgent) continue
         service.raiseUntil = 0
         service.focusWindow(own[i])
@@ -977,8 +977,8 @@ Singleton {
   function wordIn(text, word) {
     var at = text.indexOf(word)
     while (at >= 0) {
-      var before = at === 0 ? "" : text.charAt(at - 1)
-      var after = text.charAt(at + word.length)
+      let before = at === 0 ? "" : text.charAt(at - 1)
+      let after = text.charAt(at + word.length)
       if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return true
       at = text.indexOf(word, at + 1)
     }
@@ -989,8 +989,8 @@ Singleton {
   function openWindows() {
     var list = Niri.windows || []
     var out = []
-    for (var i = 0; i < list.length; i++) {
-      var w = list[i]
+    for (let i = 0; i < list.length; i++) {
+      let w = list[i]
       if (!w || !w.appId) continue
       out.push({ id: w.id, wmClass: String(w.appId), title: String(w.title || ""), pid: Number(w.pid || 0),
                  urgent: w.isUrgent === true, focusOrder: w.isFocused ? 0 : 1 })
@@ -1009,7 +1009,7 @@ Singleton {
   function brandsOf(host) {
     var labels = String(host || "").toLowerCase().split(".")
     var out = []
-    for (var i = 0; i < labels.length; i++) {
+    for (let i = 0; i < labels.length; i++) {
       if (labels[i].length >= 4 && !genericLabels[labels[i]]) { out.push(labels[i]); break }
     }
     var registered = labels.length >= 2 ? labels[labels.length - 2] : ""
@@ -1022,7 +1022,7 @@ Singleton {
     var want = Number(pid || 0)
     if (!want) return null
     var windows = openWindows()
-    for (var i = 0; i < windows.length; i++)
+    for (let i = 0; i < windows.length; i++)
       if (windows[i].pid === want) return windows[i]
     return null
   }
@@ -1030,7 +1030,7 @@ Singleton {
   function mostRecent(candidates) {
     if (!candidates.length) return null
     var best = candidates[0]
-    for (var i = 1; i < candidates.length; i++)
+    for (let i = 1; i < candidates.length; i++)
       if (candidates[i].focusOrder < best.focusOrder) best = candidates[i]
     return best
   }
@@ -1048,12 +1048,12 @@ Singleton {
         if (windows[i].wmClass.toLowerCase().indexOf(name) >= 0) found.push(windows[i])
       if (found.length) return found
       // A browser tab, then. Browsers only: "slack" in an editor's title is a filename.
-      var brands = brandsOf(name)
-      for (var b = 0; b < brands.length; b++) {
+      let brands = brandsOf(name)
+      for (let b = 0; b < brands.length; b++) {
         found = []
         for (i = 0; i < windows.length; i++) {
           if (!browserClasses.test(windows[i].wmClass.toLowerCase())) continue
-          var title = windows[i].title.toLowerCase().replace(browserSuffix, "")
+          let title = windows[i].title.toLowerCase().replace(browserSuffix, "")
           if (wordIn(title, brands[b])) found.push(windows[i])
         }
         if (found.length) return found
@@ -1070,14 +1070,14 @@ Singleton {
     var tail = words.length > 1 ? "." + words.join(".") : ""
     found = []
     for (i = 0; i < windows.length; i++) {
-      var lower = windows[i].wmClass.toLowerCase()
+      let lower = windows[i].wmClass.toLowerCase()
       if (lower === slug) { found.push(windows[i]); continue }
-      var dotted = "." + lower.replace(/[^a-z0-9]+/g, ".")
+      let dotted = "." + lower.replace(/[^a-z0-9]+/g, ".")
       if (tail && dotted.slice(-tail.length) === tail) { found.push(windows[i]); continue }
       if (dotted.slice(-slug.length - 1) === "." + slug) { found.push(windows[i]); continue }
       if (lower.indexOf("chrome-") !== 0) continue
-      var labels = lower.substring(7).split("__")[0].split(".")
-      for (var l = 0; l < labels.length; l++)
+      let labels = lower.substring(7).split("__")[0].split(".")
+      for (let l = 0; l < labels.length; l++)
         if (labels[l] === slug) { found.push(windows[i]); break }
     }
     return found
@@ -1113,7 +1113,7 @@ Singleton {
     if (!handled && row) {
       // Source first, link last: a Slack message quoting a link is still a Slack
       // notification, and the link is clickable in its text.
-      var win = windowForPid(row.senderPid) || windowForSource(row.source)
+      let win = windowForPid(row.senderPid) || windowForSource(row.source)
       if (win) focusWindow(win)
       else if (Markup.hostname(row.source)) Security.openExternalUrl("https://" + Markup.hostname(row.source) + "/")
       else if (String(row.link || "")) Security.openExternalUrl(String(row.link))
@@ -1187,7 +1187,7 @@ Singleton {
     onTriggered: {
       var pending = keys
       keys = []
-      for (var i = 0; i < pending.length; i++) service.closeToast(pending[i], "activated")
+      for (let i = 0; i < pending.length; i++) service.closeToast(pending[i], "activated")
     }
   }
 
@@ -1344,6 +1344,20 @@ Singleton {
     onLoadFailed: service.loadQuiet("")
   }
 
+  // The trust token that bin/mercury-notify writes on first use (see Security.js
+  // trusted()). It is created after the shell may have started, so the file is
+  // watched; until it exists, no sender is trusted.
+  property string trustToken: ""
+  FileView {
+    id: trustFile
+    path: service.storeReady ? service.stateDir + "/trust" : ""
+    printErrors: false
+    watchChanges: true
+    onLoaded: service.trustToken = Security.trustToken(text())
+    onLoadFailed: service.trustToken = ""
+    onFileChanged: reload()
+  }
+
   // Once at startup: the private directory and its files, at 0700/0600. An atomic
   // write keeps the mode of the file it replaces. The path is an argument, never
   // part of the script text.
@@ -1357,7 +1371,13 @@ Singleton {
       "  file=$dir/$name\n" +
       "  if [[ -L $file ]]; then rm -f -- \"$file\"; fi\n" +
       "  if [[ -f $file ]]; then chmod 600 -- \"$file\"; elif [[ ! -e $file ]]; then : >\"$file\"; fi\n" +
-      "done\n",
+      "done\n" +
+      "trust=$dir/trust\n" +
+      "if [[ -L $trust ]]; then rm -f -- \"$trust\"; fi\n" +
+      "if ! [[ $(cat -- \"$trust\" 2>/dev/null) =~ ^[0-9a-f]{32}$ ]]; then\n" +
+      "  tok=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \\n')\n" +
+      "  printf '%s\\n' \"$tok\" >\"$trust\" && chmod 600 -- \"$trust\"\n" +
+      "fi\n",
       "mercury-notifications-state", service.stateDir]
     onExited: function(code) { service.storeReady = code === 0 }
   }
@@ -1368,8 +1388,8 @@ Singleton {
 
   function restoreRows(rows, replay) {
     // Restore is oldest first; history is newest first. Both insert at the top.
-    for (var i = replay ? rows.length - 1 : 0; replay ? i >= 0 : i < rows.length; i += replay ? -1 : 1) {
-      var row = Store.restored(rows[i])
+    for (let i = replay ? rows.length - 1 : 0; replay ? i >= 0 : i < rows.length; i += replay ? -1 : 1) {
+      let row = Store.restored(rows[i])
       if (!row) continue
       if (liveKeys[row.key]) {
         // Startup must not overwrite a newer live arrival. Replaying the same entry
@@ -1407,6 +1427,19 @@ Singleton {
     // Replaying nothing at all looks like a dead keybinding, so say so.
     if (rows.length === 0) showPlaceholder("No recent notifications")
     else restoreRows(rows, true)
+  }
+
+  // The history view (Overlays/NotificationHistory.qml): newest first, click one to
+  // put it back on the deck.
+  property bool historyOpen: false
+  function openHistory() { historyOpen = true }
+  function closeHistory() { historyOpen = false }
+  function restoreEntry(index) {
+    var rows = currentHistory()
+    if (index < 0 || index >= rows.length) return false
+    restoreRows([rows[index]], true)
+    historyOpen = false
+    return true
   }
 
   function showPlaceholder(summary) {
@@ -1486,8 +1519,19 @@ Singleton {
       return service.startKeyboard() ? "on" : "none"
     }
 
-    // Put the last few back on screen.
+    // Open the history view: every recent card, newest first.
     function showHistory(): string {
+      service.openHistory()
+      return "ok"
+    }
+
+    function closeHistory(): string {
+      service.closeHistory()
+      return "ok"
+    }
+
+    // Put the last few back on screen as cards.
+    function replayHistory(): string {
       service.replayHistory()
       return "ok"
     }
@@ -1503,7 +1547,7 @@ Singleton {
       var needle = String(summary || "")
       if (!needle) return "none"
       var keys = []
-      for (var i = 0; i < toasts.count; i++)
+      for (let i = 0; i < toasts.count; i++)
         if (String(toasts.get(i).summary || "").indexOf(needle) !== -1) keys.push(String(toasts.get(i).key))
       service.closeToasts(keys, "dismissed")
       return keys.length ? "ok" : "none"
@@ -1523,7 +1567,7 @@ Singleton {
           service.hoverKey = ""
         })
       } else if (toasts.count > 0) {
-        var front = toasts.get(0)
+        let front = toasts.get(0)
         service.pointerEntered(Layout.groupKeyFor(front))
         service.hoverKey = String(front.key)
       }

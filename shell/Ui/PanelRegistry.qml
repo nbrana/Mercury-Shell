@@ -56,7 +56,7 @@ Singleton {
     var a = panel.anchorItem
     if (!a || !a.visible || a.width <= 0 || a.height <= 0) return false
     // A chip inside a hidden parent reports visible false itself; check the chain anyway.
-    for (var it = a.parent; it; it = it.parent) {
+    for (let it = a.parent; it; it = it.parent) {
       if (!it.visible) return false
     }
     return panel.panelId !== ""
@@ -66,8 +66,8 @@ Singleton {
   function panelsOn(bar) {
     var out = []
     var seen = {}
-    for (var i = 0; i < root.panels.length; i++) {
-      var p = root.panels[i]
+    for (let i = 0; i < root.panels.length; i++) {
+      let p = root.panels[i]
       if (p.bar !== bar || !root.shown(p) || seen[p.panelId]) continue
       seen[p.panelId] = true
       out.push(p)
@@ -86,8 +86,8 @@ Singleton {
 
   function bars() {
     var out = []
-    for (var i = 0; i < root.panels.length; i++) {
-      var b = root.panels[i].bar
+    for (let i = 0; i < root.panels.length; i++) {
+      let b = root.panels[i].bar
       if (b && out.indexOf(b) < 0) out.push(b)
     }
     return out
@@ -95,15 +95,15 @@ Singleton {
 
   function focusedBar() {
     var all = root.bars()
-    for (var i = 0; i < all.length; i++) {
+    for (let i = 0; i < all.length; i++) {
       if (all[i].screen && all[i].screen.name === Niri.focusedOutput) return all[i]
     }
     return all.length > 0 ? all[0] : null
   }
 
   function find(id, bar) {
-    for (var i = 0; i < root.panels.length; i++) {
-      var p = root.panels[i]
+    for (let i = 0; i < root.panels.length; i++) {
+      let p = root.panels[i]
       if (p.panelId === id && (!bar || p.bar === bar)) return p
     }
     return null
@@ -128,8 +128,8 @@ Singleton {
     }
 
     function close(id: string): void {
-      for (var i = 0; i < root.panels.length; i++) {
-        var p = root.panels[i]
+      for (let i = 0; i < root.panels.length; i++) {
+        let p = root.panels[i]
         if (id === "" || id === "all" || p.panelId === id) p.close()
       }
     }

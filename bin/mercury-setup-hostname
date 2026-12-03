@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Change the machine's hostname (hostnamectl set-hostname, sudo). Asks in the terminal, checks the
+# name is a valid DNS label (letters, digits and hyphens, no leading or trailing hyphen, up to 63
+# characters), then applies it. Run it in a terminal (the menu row does).
+# Usage: mercury-setup-hostname [--dry-run] [name]
+# Exit: 0 done (or would be), 1 failed or cancelled or invalid, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-setup-hostname [--dry-run] [name]" >&2
+  exit 2
+}
+
+dry_run=0
+name=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    -*) usage ;;
+    *) [[ -z $name ]] || usage; name=$arg ;;
+  esac
+done
+
+current=$(uname -n)
+if [[ -z $name ]]; then
+  if [[ ! -t 0 ]]; then
+    echo "Pass the new name, or run this in a terminal." >&2
+    exit 2
+  fi
+  read -r -e -i "$current" -p "Hostname: " name
+fi
+
+if ! [[ $name =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]]; then
+  echo "Not a valid hostname: $name (letters, digits and hyphens; up to 63 characters)" >&2
+  exit 1
+fi
+
+if (( dry_run )); then
+  echo "would run: sudo hostnamectl set-hostname $name"
+  exit 0
+fi
+
+[[ $name == "$current" ]] && { echo "Hostname is already $name."; exit 0; }
+sudo hostnamectl set-hostname "$name"
+echo "Hostname set to $name. Some apps show it after a restart."

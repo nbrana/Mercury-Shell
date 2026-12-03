@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Firmware updates through fwupd (fwupdmgr). `check` lists what is available (read-only apart from
+# the metadata refresh); `install` applies them, which asks for sudo, so run it in a terminal.
+# Install fwupd with mercury-pkg-add fwupd when it is missing.
+# Usage: mercury-update-firmware [--dry-run] [check|install]   (default: check)
+# Exit: 0 done, 1 fwupd missing or failed, 2 usage.
+set -euo pipefail
+
+usage() {
+  echo "Usage: mercury-update-firmware [--dry-run] [check|install]" >&2
+  exit 2
+}
+
+dry_run=0
+action=check
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    check | install) action=$arg ;;
+    *) usage ;;
+  esac
+done
+
+if ! command -v fwupdmgr >/dev/null 2>&1; then
+  echo "fwupd is not installed. Install it: mercury-pkg-add fwupd" >&2
+  exit 1
+fi
+
+if (( dry_run )); then
+  echo "would run: fwupdmgr refresh --force (sudo may be needed)"
+  echo "would run: fwupdmgr get-updates"
+  [[ $action == install ]] && echo "would run: sudo fwupdmgr update"
+  exit 0
+fi
+
+# Refresh the metadata first so the list is current; a refresh failure (no network) is not fatal.
+sudo fwupdmgr refresh --force >/dev/null 2>&1 || echo "Could not refresh the firmware metadata; showing what is cached."
+
+if [[ $action == check ]]; then
+  fwupdmgr get-updates || { echo "No firmware updates are available, or the device does not support fwupd."; exit 0; }
+  exit 0
+fi
+
+sudo fwupdmgr update

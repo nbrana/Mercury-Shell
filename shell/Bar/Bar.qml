@@ -7,6 +7,7 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Services
 import qs.Ui
+import "drag"
 
 // The bar: one window per monitor, all following Config `bar.*`. Modelled on Omarchy's
 // plugins/bar/Bar.qml and BarModel.js.
@@ -85,16 +86,16 @@ Scope {
   function normalizeLayout(layout) {
     var src = layout && typeof layout === "object" && !Array.isArray(layout) ? layout : {}
     var out = {}
-    for (var s = 0; s < root.sectionNames.length; s++) {
-      var name = root.sectionNames[s]
-      var list = Array.isArray(src[name]) ? src[name] : []
-      var entries = []
-      for (var i = 0; i < list.length; i++) {
-        var id = root.entryId(list[i])
+    for (let s = 0; s < root.sectionNames.length; s++) {
+      let name = root.sectionNames[s]
+      let list = Array.isArray(src[name]) ? src[name] : []
+      let entries = []
+      for (let i = 0; i < list.length; i++) {
+        let id = root.entryId(list[i])
         if (id === "") continue
-        var entry = { id: id }
+        let entry = { id: id }
         if (typeof list[i] === "object") {
-          for (var key in list[i]) {
+          for (let key in list[i]) {
             if (key !== "id") entry[key] = list[i][key]
           }
         }
@@ -121,9 +122,9 @@ Scope {
   }
 
   function findEntry(layout, id) {
-    for (var s = 0; s < root.sectionNames.length; s++) {
-      var list = layout[root.sectionNames[s]]
-      for (var i = 0; i < list.length; i++) {
+    for (let s = 0; s < root.sectionNames.length; s++) {
+      let list = layout[root.sectionNames[s]]
+      for (let i = 0; i < list.length; i++) {
         if (list[i].id === id) return { section: root.sectionNames[s], index: i }
       }
     }
@@ -209,8 +210,8 @@ Scope {
 
   // The bar on the focused output, else the first one.
   function focusedWindow() {
-    for (var i = 0; i < root.windows.length; i++) {
-      var w = root.windows[i]
+    for (let i = 0; i < root.windows.length; i++) {
+      let w = root.windows[i]
       if (w.screen && w.screen.name === Niri.focusedOutput) return w
     }
     return root.windows.length > 0 ? root.windows[0] : null
@@ -223,7 +224,7 @@ Scope {
 
   // { section, index } of the WidgetSlot holding a panel's chip, or null.
   function slotOf(panel) {
-    for (var it = panel ? panel.anchorItem : null; it; it = it.parent) {
+    for (let it = panel ? panel.anchorItem : null; it; it = it.parent) {
       if (it.isBarSlot === true) return { section: it.section, index: it.slotIndex }
     }
     return null
@@ -234,8 +235,8 @@ Scope {
   function orderedPanels(w, regions) {
     var list = []
     var shown = PanelRegistry.panelsOn(w)
-    for (var i = 0; i < shown.length; i++) {
-      var at = root.slotOf(shown[i])
+    for (let i = 0; i < shown.length; i++) {
+      let at = root.slotOf(shown[i])
       if (!at) continue
       if (regions && regions.indexOf(at.section) === -1) continue
       list.push({ panel: shown[i], section: root.sectionNames.indexOf(at.section), index: at.index, order: i })
@@ -447,6 +448,7 @@ Scope {
       readonly property string background: root.background
       readonly property var layout: root.layout
       readonly property int spacing: UiStyle.gapMd
+      readonly property alias dragLayer: dragLayer
 
       function entries(section) { return root.entries(section) }
       function cyclePanel(panelId, step) { root.cyclePanel(bar, panelId, step) }
@@ -544,6 +546,14 @@ Scope {
           x: bar.vertical ? 0 : centerSection.x + centerSection.width + gap
           y: bar.vertical ? centerSection.y + centerSection.height + gap : 0
         }
+      }
+
+      // Drag-rearrange and bar move. Takes no clicks until a press moves past the threshold.
+      BarDragLayer {
+        id: dragLayer
+        ownerBar: bar
+        anchors.fill: parent
+        z: 10
       }
     }
   }
