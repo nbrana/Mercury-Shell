@@ -3,6 +3,7 @@
     "height": 32,
     "position": "top",
     "background": "none",
+    "dragEnabled": false,
     "layout": {
       "left": [
         { "id": "menu" },
