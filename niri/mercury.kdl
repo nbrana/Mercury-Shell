@@ -47,11 +47,14 @@ environment {
     GDK_SCALE "2"
 }
 
-// The Mercury shell runs for the whole session. niri starts it at login.
-spawn-at-startup "qs" "-c" "mercury"
+// The Mercury shell runs for the whole session. niri starts it at login, through
+// mercury-shell (qs -c mercury with its allocator settings).
+spawn-at-startup "mercury-shell"
 // Power: apply the remembered AC/battery profile, and hold the lid inhibitor if an external display is in use.
 spawn-at-startup "mercury-power-profile" "apply"
 spawn-at-startup "mercury-power-lid" "reconcile"
+// Long-run mode (mercury-long-run): the flag survives a reboot, its sleep inhibitor does not.
+spawn-at-startup "mercury-long-run" "reconcile"
 spawn-at-startup "mercury-input-method-start"
 
 // Monitors (Omarchy monitors.lua). Every output starts at its preferred mode and is
@@ -128,10 +131,6 @@ layer-rule {
         blur true
     }
 }
-
-// Named workspace the dock minimises windows to (shell/Overlays/Dock.qml). A window moved
-// here is off the visible workspaces until the dock restores it.
-workspace "minimized"
 
 // Laptop lid: lock when it closes with no external display, re-check the inhibitor on open.
 switch-events {
@@ -291,8 +290,8 @@ binds {
     Super+Ctrl+H hotkey-overlay-title="Hardware menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "trigger.hardware"; }
     Super+Ctrl+T hotkey-overlay-title="Theme menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "appearance.theme"; }
     Super+Shift+Ctrl+Space hotkey-overlay-title="Theme menu" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "appearance.theme"; }
-    Super+Ctrl+Space hotkey-overlay-title="Background switcher" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "appearance.background"; }
-    Super+Ctrl+W hotkey-overlay-title="Background switcher" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "appearance.background"; }
+    Super+Ctrl+Space hotkey-overlay-title="Background switcher" { spawn "qs" "-c" "mercury" "ipc" "call" "imagepicker" "backgrounds"; }
+    Super+Ctrl+W hotkey-overlay-title="Background switcher" { spawn "qs" "-c" "mercury" "ipc" "call" "imagepicker" "backgrounds"; }
     Super+Ctrl+S hotkey-overlay-title="Share" { spawn "qs" "-c" "mercury" "ipc" "call" "menu" "open" "trigger.share"; }
     Super+Comma hotkey-overlay-title="Dismiss, invoke, or focus last notification" { spawn "qs" "-c" "mercury" "ipc" "call" "notifications" "act"; }
     Super+Shift+Comma hotkey-overlay-title="Dismiss all notifications" { spawn "qs" "-c" "mercury" "ipc" "call" "notifications" "dismissAll"; }
@@ -365,7 +364,6 @@ binds {
     Super+Alt+S hotkey-overlay-title="Move window to scratchpad" { spawn "mercury-niri-scratchpad" "move"; }
     Super+Grave hotkey-overlay-title="Toggle Quake console" { spawn "mercury-niri-console" "toggle"; }
     Super+Shift+Grave hotkey-overlay-title="Move window to Quake console" { spawn "mercury-niri-console" "move"; }
-    Super+M hotkey-overlay-title="Minimize window to the dock" { spawn "qs" "-c" "mercury" "ipc" "call" "dock" "minimize"; }
     Super+Shift+F hotkey-overlay-title="File manager" { spawn "mercury-launch-app" "files"; }
     Super+Shift+Q hotkey-overlay-title="Calculator" { spawn "mercury-launch-app" "calculator"; }
     Super+Shift+O hotkey-overlay-title="Obsidian" { spawn "mercury-launch-app" "obsidian"; }

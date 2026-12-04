@@ -9,7 +9,7 @@ import "TailscaleModel.js" as Model
 
 // Tailscale state and actions (port of Omarchy's tailscale service, without Hyprland or
 // omarchy-* calls). Polls `tailscale status --json --peers=false` every 30 s while no panel
-// is open (light), and the full status, the Mullvad exit-node list and the account list
+// is open (light; every 5 minutes while tailscaled is not running), and the full status, the Mullvad exit-node list and the account list
 // every 5 s while one is (panelOpen > 0, set through wantDetails()).
 //
 // State
@@ -195,12 +195,25 @@ Singleton {
       property string err: ""
       property int code: -1
       property int pending: 3
+      property bool started: false
+
+      // A command that cannot start gets no exited or stream signals: finish as code 127.
+      onStarted: proc.started = true
+      onRunningChanged: {
+        if (proc.running || proc.started || proc.pending <= 0) return
+        proc.code = 127
+        proc.pending = 1
+        proc.step()
+      }
 
       function step() {
         proc.pending--
         if (proc.pending > 0) return
-        if (proc.done) proc.done(proc.out, proc.err, proc.code)
-        proc.destroy()
+        try {
+          if (proc.done) proc.done(proc.out, proc.err, proc.code)
+        } finally {
+          proc.destroy()
+        }
       }
 
       stdout: StdioCollector {
@@ -414,8 +427,11 @@ Singleton {
 
   // --- timers -------------------------------------------------------------------------
 
+  // With tailscaled stopped, each poll waits about 2 s for the socket and then fails, so the
+  // closed-panel poll backs off to 5 minutes. startDaemon() re-checks quickly by itself
+  // (operatorRecheck), and opening the panel polls every 5 s.
   Timer {
-    interval: root.panelOpen > 0 ? 5000 : 30000
+    interval: root.panelOpen > 0 ? 5000 : (root.daemonRunning ? 30000 : 300000)
     running: root.installed
     repeat: true
     triggeredOnStart: true

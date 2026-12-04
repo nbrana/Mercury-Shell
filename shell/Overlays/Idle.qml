@@ -24,6 +24,8 @@ import qs.Ui
 //     by bin/mercury-screensaver-inhibit, which this starts as a child process,
 //   - an app holds a Wayland idle inhibitor (IdleMonitor respects those).
 // The flag `screensaver-off` (Services Toggles) skips the idle screensaver only.
+// The flag `long-run` (bin/mercury-long-run) skips the lock step only: the screensaver and
+// displays-off still run, so the screen goes dark but the session stays unlocked.
 // IPC target `idle`:
 //   status                  JSON: enabled, stayAwake, appInhibitors, timeouts, cycle state
 //   enable | disable        idle on (StayAwake off) or off (StayAwake on); return the state
@@ -35,7 +37,8 @@ Scope {
   id: root
 
   readonly property int screensaverSeconds: root.seconds(Config.get("idle.screensaver", 150), 150)
-  readonly property int lockSeconds: root.seconds(Config.get("idle.lock", 300), 300)
+  readonly property bool longRun: S.Toggles.isOn("long-run")
+  readonly property int lockSeconds: root.longRun ? 0 : root.seconds(Config.get("idle.lock", 300), 300)
   readonly property int displaysOffSeconds: root.seconds(Config.get("idle.displaysOff", 330), 330)
   readonly property string screensaverStyle: String(Config.get("idle.screensaverStyle", "clock")) === "tte" ? "tte" : "clock"
   // The style that actually runs: tte falls back to the clock without its commands.
@@ -153,6 +156,8 @@ Scope {
 
   function lockNow() {
     lockTimer.stop()
+    // Long-run mode turned on mid-cycle: the lock was already armed.
+    if (root.longRun) return
     root.hideScreensaver()
     root.note("lock")
     // IPC into this shell, so Idle needs no reference to the Lock object.
@@ -200,6 +205,7 @@ Scope {
       screensaverStyle: root.screensaverStyle,
       effectiveStyle: root.effectiveStyle,
       screensaverOff: S.Toggles.isOn("screensaver-off"),
+      longRun: root.longRun,
       displaysOff: root.displaysOff,
       screensaver: root.screensaverSeconds,
       lock: root.lockSeconds,

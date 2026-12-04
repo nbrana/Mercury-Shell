@@ -1,13 +1,9 @@
 // The dock's state that needs no Quickshell (Overlays/Dock.qml, Overlays/DockAppGrid.qml),
 // ported from omarchy/shell/plugins/dock/DockModel.js with niri's window list in place of
-// Hyprland's. Windows here are { key, hasEntry, workspaceId, minimized, focused, id }.
+// Hyprland's. Windows here are { key, hasEntry, workspaceId, focused, id }.
 
 var POSITIONS = ["top", "bottom", "left", "right"]
 var VISIBILITIES = ["always", "first-app", "hidden", "off"]
-// Minimising moves a window to this named niri workspace; the dock brings it back. It must
-// be declared in the niri config (a `workspace "minimized"` block), or niri will not move
-// windows there.
-var MINIMIZED_WORKSPACE = "minimized"
 
 function normalizePosition(value) {
   let p = String(value || "").trim().toLowerCase()
@@ -52,20 +48,9 @@ function pinnedIds(source) {
   return ids
 }
 
-// Whether niri has a workspace with this name (named workspaces are declared in the config).
-function hasNamedWorkspace(workspaces, name) {
-  let list = workspaces || []
-  for (let i = 0; i < list.length; i++) {
-    if (list[i].name === name) return true
-  }
-  return false
-}
-
-// App windows on ordinary workspaces belong in the dock; a minimised one always does,
-// since the dock is the only way back to it.
+// App windows on ordinary workspaces belong in the dock.
 function isDockWindow(window) {
   if (!window || !window.key) return false
-  if (window.minimized === true) return true
   return window.hasEntry === true && window.workspaceId !== null && window.workspaceId !== undefined
 }
 
@@ -112,14 +97,13 @@ function slotShift(index, from, to, step) {
   return 0
 }
 
-// The window a click brings forward: the workspace in front first, then minimised ones,
-// then the rest; clicking again while one is focused moves on to the next.
+// The window a click brings forward: the workspace in front first, then the rest; clicking
+// again while one is focused moves on to the next.
 function pickWindow(windows, workspaceId) {
   let list = windows || []
   if (list.length === 0) return -1
   function rank(w) {
-    if (w.minimized) return 1
-    return w.workspaceId === workspaceId ? 0 : 2
+    return w.workspaceId === workspaceId ? 0 : 1
   }
   let order = list.map(function(w, i) { return i })
   order.sort(function(a, b) { return rank(list[a]) - rank(list[b]) || a - b })

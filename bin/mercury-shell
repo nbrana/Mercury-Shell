@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Starts the Mercury shell (qs -c mercury) with the allocator settings it runs best with.
+# niri runs it at login (niri/mercury.kdl) and mercury-update-restart runs it on a restart.
+#
+# Quickshell links jemalloc and leaves it on its defaults: 4 arenas per CPU and no background
+# purge thread, so a thread that frees memory and then goes quiet (a panel's render thread)
+# keeps those pages until it allocates again. Measured on this machine (one 2880x1800 output,
+# the same open/close cycle of panels and overlays, docs/PARITY.md):
+#   defaults          fresh 396 MB, after the cycle about 515 MB, 812 MB after a 7-hour day
+#   settings below    fresh 308 MB, after the cycle about 400 MB
+# A MALLOC_CONF already in the environment wins, for experiments.
+# Usage: mercury-shell [qs arguments...]
+set -euo pipefail
+
+export MALLOC_CONF="${MALLOC_CONF:-background_thread:true,narenas:2,dirty_decay_ms:1000,muzzy_decay_ms:0}"
+exec qs -c mercury "$@"

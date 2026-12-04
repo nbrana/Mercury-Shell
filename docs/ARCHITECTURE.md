@@ -12,10 +12,11 @@ The goal is full Omarchy parity for the desktop. These are the user's decisions:
   includes:
   - the keyboard-layout, camera, system-update, Elsewhen and MV7+ widgets;
   - rearranging the bar by drag, bar positions (top, bottom, left, right) and hiding the bar;
-  - the Quake console and scratchpad (as niri named workspaces), and minimise-to-dock;
+  - the Quake console and scratchpad (as niri named workspaces);
   - text (OCR), QR and colour tools; share; Dropbox; the Install and Remove menus.
-- **Out:** web apps, gaming, the Windows VM, dictation, transcode, Omarchy self-update and
-  release channels, Omarchy's third-party plugin system, and i18n (strings are English).
+- **Out:** minimise-to-dock (the user's call, 2026-12-03), web apps, gaming, the Windows VM,
+  dictation, transcode, Omarchy self-update and release channels, Omarchy's third-party
+  plugin system, and i18n (strings are English).
 - **Packages:** official repositories by default. AUR packages are allowed but install on
   demand through `yay`, which is bootstrapped the first time it is needed. They are never
   listed in `packages/`.
@@ -47,7 +48,7 @@ The goal is full Omarchy parity for the desktop. These are the user's decisions:
 shell/
   shell.qml            root: instantiates every module. Lead.
   defaults.json        shipped settings. Lead.
-  Commons/             singletons: Config, Theme, Util. Lead.
+  Commons/             singletons: Config, Theme, Util, WallClockSync; the WallClock timer. Lead.
   Services/            singletons: state and actions. One owner per file (below).
   Ui/                  shared controls and windows (Panel, Button, Slider, ...). Lead.
   Bar/                 the bar (Bar.qml, WidgetSlot.qml), its widgets, and panels/.
@@ -161,6 +162,16 @@ Three layers, each installed the way its owner needs:
     `shell/defaults.json`.
   - From scripts, use `mercury-config get [-r] <path>`, `set [--dry-run] <path> <json>` and
     `unset [--dry-run] <path>`. Each edit is an atomic jq rewrite, serialised with flock.
+- **Overlays.** An overlay that opens on demand (Clipboard, Emoji, Reminders, Fingerprint,
+  Toggles, Capture) keeps its state, functions and `IpcHandler` on a plain root `Item` and
+  builds its `PanelWindow` inside `LazyLoader { active: root.opened }`. The window is
+  created on open and destroyed on close. Root functions cannot see ids inside the window,
+  so the window registers what they need in `Component.onCompleted` (for example
+  `root.listView = list`). The root holds it in a typed property (`property ListView
+  listView: null`), which goes back to null when the window is destroyed. Focus goes to the
+  key catcher from that same `Component.onCompleted`. ImagePicker (decoded previews are
+  held a minute after closing), Polkit (the password field is part of the auth flow), Lock
+  and the always-present surfaces keep their windows.
 - **Shared state** goes in a `Services/` singleton. Never reach into another module's
   internals.
 - **Compositor work** goes through `Niri` (qs.Services). Only call `niri` directly for
@@ -168,6 +179,11 @@ Three layers, each installed the way its owner needs:
 - **External commands** take argv lists: `Util.run([...])` and `Util.capture([...], done(out,
   code), {cwd})`. Never build a shell string with untrusted data. When a shell is needed,
   pass the values as `"$1"` arguments.
+- **Long-running children.** Quickshell does not stop a `Process`'s child when the shell is
+  killed or crashes. A child that runs for the shell's lifetime and never writes to its
+  stdout (`wl-paste --watch`, `systemd-inhibit`) runs under `setpriv --pdeathsig TERM`, as
+  in `Services/ClipHistory.qml` and `Overlays/Sleep.qml`. One that writes to its stdout
+  ends on the closed pipe.
 - **Scripts.**
   - Start with `#!/usr/bin/env bash` and `set -euo pipefail`.
   - Bad arguments call `usage()` and `exit 2`.
@@ -537,7 +553,7 @@ only these. The live smoke test (`ipc-smoke.sh`) calls the safe subset.
 | `nightlight` | `Services/NightLight.qml` | `status`, `enable`, `disable`, `toggle` |
 | `stayawake` | `Services/StayAwake.qml` | `status`, `toggle`, `enable`, `disable` |
 | `notifications` | `Services/Notifier.qml` | `isDnd`, `toggleDnd`, `setDnd <on\|off>`, `act`, `dismissOne`, `dismissAll`, `invokeLast`, `invokeAction <n>`, `keyboard`, `showHistory`, `closeHistory`, `replayHistory`, `clear`, `dismiss <summary>`, `count`, `history`, `expand`, `probe` |
-| `dock` | `Overlays/Dock.qml` | `toggle`, `show`, `hide`, `status`, `position <edge>`, `visibility <v>`, `pin <id>`, `unpin <id>`, `minimize`, `apps`, `grid` |
+| `dock` | `Overlays/Dock.qml` | `toggle`, `show`, `hide`, `status`, `position <edge>`, `visibility <v>`, `pin <id>`, `unpin <id>`, `apps`, `grid` |
 | `clipboard` | `Overlays/Clipboard.qml` | `toggle` |
 | `emoji` | `Overlays/Emoji.qml` | `toggle` |
 | `reminders` | `Overlays/Reminders.qml` | `toggle`, `pending` (pending reminders as one notification), `clear` |
@@ -570,11 +586,13 @@ handler before it goes into a bind or a menu row.
   | `~/.config/mercury/theme/niri.kdl` | theme colours |
 
 - **Lid:** `switch-events` runs `mercury-power-lid on-close` and `mercury-power-lid on-open`.
+- **Long-run mode:** `mercury-long-run on|off|status|reconcile`. It sets the `long-run` Toggles flag
+  (Idle skips its lock step, `mercury-power-lid on-close` skips its lock) and holds a logind
+  block inhibitor on sleep, idle, the lid switch and the suspend and hibernate keys. The screensaver
+  and displays-off still run. niri runs `reconcile` at startup, because the flag survives a reboot and the
+  inhibitor does not.
 - **Glassy bar:** a `layer-rule` blurs `^mercury-bar-glass$` with
   `background-effect { blur true }`.
-- **Dock minimise:** `workspace "minimized"` is a named workspace declared in
-  `niri/mercury.kdl`. The dock moves minimised windows there. A live `~/.config/niri/config.kdl`
-  copy needs `mercury-install` to be rerun to pick it up.
 - **Menu keys (Omarchy's layout):** `Super+Space` opens the Mercury menu, `Super+Alt+Space`
   the app grid, `Super+Shift+Alt+Space` the app list. `Super+K` opens `learn.keybindings`.
   `Super+I` / `Super+Shift+I` run `mercury-input-cycle` (fcitx5 groups when it runs, else the
@@ -591,7 +609,11 @@ App theming: `bin/mercury-theme-set` renders `themes/templates/*.tpl` from the t
 `colors.toml` into `~/.config/mercury/theme/`, for the programs installed: Ghostty, foot,
 Alacritty, kitty, tmux, btop, Helix (linked into `~/.config/helix/themes/` as `mercury`; its
 `dotfiles/config/helix/config.toml` selects it), Obsidian (`bin/mercury-theme-set-obsidian` copies the
-stylesheet into each vault as the Mercury theme and selects it where none is chosen), Neovim (read
+stylesheet into each vault as the Mercury theme and selects it where none is chosen), Files
+(`nautilus.css`: libadwaita's colour variables on `window.nautilus-window` only, imported by one
+line `bin/mercury-theme-set-nautilus` puts at the top of `~/.config/gtk-4.0/gtk.css`; GTK reads
+that at start, so the helper quits a windowless resident Nautilus and open windows change on
+the next start), Neovim (read
 at start; `dotfiles/config/nvim/lua/plugins/mercury-theme.lua`) and niri. Ghostty, kitty, btop, tmux,
 Helix and Obsidian update at once; foot and Alacritty on the next window.
 It also sets GNOME's colour scheme (dark or light, from the theme's `mode` or its background),

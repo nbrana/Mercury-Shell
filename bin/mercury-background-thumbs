@@ -5,15 +5,22 @@
 # A still image is its own preview. A video gets a JPEG frame from ffmpegthumbnailer, cached
 # in ~/.cache/mercury/thumbs/ under a key of its path, size and mtime; the preview is empty
 # when ffmpegthumbnailer is missing or fails, and the caller shows a placeholder.
-# Usage: mercury-background-thumbs [--size N] <path>... | -
+# --still-cache (the background switcher, as Omarchy's lazy thumbnails): a still gets a
+# 1536x864 centre-cropped JPEG from vipsthumbnail (libvips) or magick (imagemagick) in the
+# same cache. One not made yet stands in as the original, and the missing ones are made in
+# the background after this exits, so the next open has them. Without either tool, stills
+# stay their own preview.
+# Usage: mercury-background-thumbs [--size N] [--still-cache] <path>... | -
 #        mercury-background-thumbs --has-video-support   (exit 0 when ffmpegthumbnailer exists)
 set -euo pipefail
 
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/mercury/thumbs"
 size=1024
+still_cache=0
+pending_stills=()
 
 usage() {
-  echo "Usage: mercury-background-thumbs [--size N] <path>... | -" >&2
+  echo "Usage: mercury-background-thumbs [--size N] [--still-cache] <path>... | -" >&2
   exit 2
 }
 
@@ -25,10 +32,70 @@ is_video() {
   esac
 }
 
+still_tool() {
+  if command -v vipsthumbnail >/dev/null 2>&1; then
+    echo vipsthumbnail
+  elif command -v magick >/dev/null 2>&1; then
+    echo magick
+  fi
+}
+
+# The cached preview of a still: printed when it exists, else the original stands in and the
+# still is queued for make_stills.
+still_preview() {
+  local path=$1 key out
+  if ((!still_cache)) || [[ ! -f $path ]]; then
+    printf '%s\t%s\n' "$path" "$path"
+    return
+  fi
+  key=$(printf '%s\nstill-1536x864\n%s' "$path" "$(stat -Lc '%s:%Y' -- "$path")" | sha256sum | cut -d ' ' -f 1)
+  out="$cache/still-$key.jpg"
+  if [[ -s $out ]]; then
+    printf '%s\t%s\n' "$path" "$out"
+  else
+    printf '%s\t%s\n' "$path" "$path"
+    [[ -e $out.failed ]] || pending_stills+=("$path" "$out")
+  fi
+}
+
+# Runs detached (setsid, no inherited stdout) so the caller's read of this script's output
+# ends at once. One maker at a time; a second one leaves its queue to the next open.
+make_stills() {
+  local tool lock
+  ((${#pending_stills[@]} > 0)) || return 0
+  tool=$(still_tool)
+  [[ -n $tool ]] || return 0
+  mkdir -p -- "$cache"
+  lock="$cache/.stills.lock"
+  setsid -f bash -c '
+    tool=$1 lock=$2
+    shift 2
+    exec 9>"$lock"
+    flock -n 9 || exit 0
+    while (($# >= 2)); do
+      src=$1 out=$2
+      shift 2
+      [[ -s $out ]] && continue
+      tmp="${out%.jpg}.$$.tmp.jpg"
+      if [[ $tool == vipsthumbnail ]]; then
+        VIPS_CONCURRENCY=1 nice -n 10 ionice -c 3 vipsthumbnail "$src" --size 1536x864 --smartcrop=centre --path "$tmp[Q=82,strip]" 9>&-
+      else
+        nice -n 10 ionice -c 3 magick "$src[0]" -thumbnail "1536x864^" -gravity center -extent 1536x864 -strip -quality 82 "$tmp" 9>&-
+      fi
+      if [[ -s $tmp ]]; then
+        mv -f -- "$tmp" "$out"
+      else
+        rm -f -- "$tmp"
+        : >"$out.failed"
+      fi
+    done
+  ' _ "$tool" "$lock" "${pending_stills[@]}" </dev/null >/dev/null 2>&1
+}
+
 thumb_for() {
   local path=$1 key out tmp
   if ! is_video "$path"; then
-    printf '%s\t%s\n' "$path" "$path"
+    still_preview "$path"
     return
   fi
   if ! command -v ffmpegthumbnailer >/dev/null 2>&1 || [[ ! -f $path ]]; then
@@ -68,6 +135,11 @@ case "${1:-}" in
     ;;
   "") usage ;;
 esac
+if [[ ${1:-} == --still-cache ]]; then
+  still_cache=1
+  shift
+fi
+(($# > 0)) || usage
 
 if [[ $1 == - ]]; then
   (($# == 1)) || usage
@@ -79,3 +151,4 @@ else
     thumb_for "$path"
   done
 fi
+make_stills

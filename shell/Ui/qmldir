@@ -1,7 +1,6 @@
 module qs.Ui
 singleton UiStyle 1.0 UiStyle.qml
 singleton PanelRegistry 1.0 PanelRegistry.qml
-singleton WallClockSync 1.0 WallClockSync.qml
 Card 1.0 Card.qml
 Icon 1.0 Icon.qml
 Panel 1.0 Panel.qml
@@ -32,5 +31,4 @@ OverlayWindow 1.0 OverlayWindow.qml
 SpeedDial 1.0 SpeedDial.qml
 SpeedTestOverlay 1.0 SpeedTestOverlay.qml
 SizedImage 1.0 SizedImage.qml
-WallClock 1.0 WallClock.qml
 PreviewHold 1.0 PreviewHold.qml

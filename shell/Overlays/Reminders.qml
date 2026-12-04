@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -22,6 +24,8 @@ Item {
   property string hint: ""
   property int selectedIndex: 0
   property var screenAtOpen: null
+  // The open window's list; null while closed.
+  property ListView listView: null
 
   function open() {
     root.screenAtOpen = Niri.focusedScreen
@@ -31,7 +35,6 @@ Item {
     root.hint = ""
     root.selectedIndex = 0
     root.opened = true
-    Qt.callLater(function () { keyCatcher.forceActiveFocus() })
   }
 
   function close() {
@@ -68,7 +71,7 @@ Item {
     var n = ReminderStore.items.length
     if (n === 0) return
     root.selectedIndex = Math.max(0, Math.min(n - 1, root.selectedIndex + delta))
-    list.positionViewAtIndex(root.selectedIndex, ListView.Contain)
+    if (root.listView) root.listView.positionViewAtIndex(root.selectedIndex, ListView.Contain)
   }
 
   function removeSelected() {
@@ -97,139 +100,148 @@ Item {
     return true
   }
 
-  PanelWindow {
-    id: panel
-    visible: root.opened
-    screen: root.screenAtOpen
-    color: "transparent"
-    exclusionMode: ExclusionMode.Ignore
-    anchors { top: true; bottom: true; left: true; right: true }
-    WlrLayershell.namespace: "mercury-reminders"
-    WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+  // Built on open and destroyed on close (docs/ARCHITECTURE.md, Overlays).
+  LazyLoader {
+    active: root.opened
 
-    Rectangle {
-      anchors.fill: parent
-      color: Qt.alpha(Theme.background, 0.6)
-    }
+    PanelWindow {
+      id: panel
+      visible: true
+      screen: root.screenAtOpen
+      Component.onCompleted: {
+        root.listView = list
+        keyCatcher.forceActiveFocus()
+      }
+      color: "transparent"
+      exclusionMode: ExclusionMode.Ignore
+      anchors { top: true; bottom: true; left: true; right: true }
+      WlrLayershell.namespace: "mercury-reminders"
+      WlrLayershell.layer: WlrLayer.Overlay
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
-    MouseArea {
-      anchors.fill: parent
-      onClicked: root.close()
-    }
-
-    Item {
-      id: keyCatcher
-      anchors.fill: parent
-      focus: true
-      Keys.onPressed: (event) => { event.accepted = root.handleKey(event) }
-    }
-
-    Card {
-      anchors.centerIn: parent
-      width: Math.min(460, panel.width - 32)
-      height: Math.min(420, panel.height - 32)
-
-      // Swallows clicks on the card so they do not reach the scrim.
-      MouseArea { anchors.fill: parent }
-
-      Column {
-        id: form
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.margins: 16
-        spacing: 8
-
-        Text {
-          width: parent.width
-          textFormat: Text.PlainText
-          text: root.step === "minutes" ? "Remind me in how many minutes?" : "What should it say?"
-          color: Theme.foreground
-          font.family: Theme.fontFamily
-          font.pixelSize: Theme.fontSize + 2
-          elide: Text.ElideRight
-        }
-
-        Text {
-          width: parent.width
-          textFormat: Text.PlainText
-          text: root.input + "|"
-          color: Theme.accent
-          font.family: Theme.fontFamily
-          font.pixelSize: Theme.fontSize + 2
-          elide: Text.ElideRight
-        }
-
-        Text {
-          width: parent.width
-          textFormat: Text.PlainText
-          text: root.hint || (root.step === "minutes"
-            ? "Enter next"
-            : "Enter sets it (empty means \"Reminder\")")
-          color: root.hint ? Theme.urgent : Theme.muted
-          font.family: Theme.fontFamily
-          font.pixelSize: Theme.fontSize - 1
-          elide: Text.ElideRight
-        }
+      Rectangle {
+        anchors.fill: parent
+        color: Qt.alpha(Theme.background, 0.6)
       }
 
-      Text {
-        id: pendingTitle
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: form.bottom
-        anchors.margins: 16
-        anchors.topMargin: 20
-        textFormat: Text.PlainText
-        text: ReminderStore.count > 0 ? "Pending (Delete removes)" : "No pending reminders"
-        color: Theme.muted
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.fontSize - 1
+      MouseArea {
+        anchors.fill: parent
+        onClicked: root.close()
       }
 
-      ListView {
-        id: list
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: pendingTitle.bottom
-        anchors.bottom: parent.bottom
-        anchors.leftMargin: 16
-        anchors.rightMargin: 16
-        anchors.bottomMargin: 16
-        anchors.topMargin: 6
-        clip: true
-        model: ReminderStore.items
-        boundsBehavior: Flickable.StopAtBounds
+      Item {
+        id: keyCatcher
+        anchors.fill: parent
+        focus: true
+        Keys.onPressed: (event) => { event.accepted = root.handleKey(event) }
+      }
 
-        delegate: Rectangle {
-          id: row
-          required property var modelData
-          required property int index
-          width: list.width
-          height: 34
-          radius: Theme.radius
-          color: row.index === root.selectedIndex ? Theme.surface : "transparent"
+      Card {
+        anchors.centerIn: parent
+        width: Math.min(460, panel.width - 32)
+        height: Math.min(420, panel.height - 32)
+
+        // Swallows clicks on the card so they do not reach the scrim.
+        MouseArea { anchors.fill: parent }
+
+        Column {
+          id: form
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: parent.top
+          anchors.margins: 16
+          spacing: 8
 
           Text {
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 10
-            anchors.rightMargin: 10
-            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width
             textFormat: Text.PlainText
-            text: Qt.formatTime(new Date(row.modelData.at), "HH:mm") + "  " + row.modelData.text
+            text: root.step === "minutes" ? "Remind me in how many minutes?" : "What should it say?"
             color: Theme.foreground
             font.family: Theme.fontFamily
-            font.pixelSize: Theme.fontSize
+            font.pixelSize: Theme.fontSize + 2
             elide: Text.ElideRight
           }
 
-          MouseArea {
-            anchors.fill: parent
-            hoverEnabled: true
-            onEntered: root.selectedIndex = row.index
-            onClicked: root.selectedIndex = row.index
+          Text {
+            width: parent.width
+            textFormat: Text.PlainText
+            text: root.input + "|"
+            color: Theme.accent
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontSize + 2
+            elide: Text.ElideRight
+          }
+
+          Text {
+            width: parent.width
+            textFormat: Text.PlainText
+            text: root.hint || (root.step === "minutes"
+              ? "Enter next"
+              : "Enter sets it (empty means \"Reminder\")")
+            color: root.hint ? Theme.urgent : Theme.muted
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontSize - 1
+            elide: Text.ElideRight
+          }
+        }
+
+        Text {
+          id: pendingTitle
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: form.bottom
+          anchors.margins: 16
+          anchors.topMargin: 20
+          textFormat: Text.PlainText
+          text: ReminderStore.count > 0 ? "Pending (Delete removes)" : "No pending reminders"
+          color: Theme.muted
+          font.family: Theme.fontFamily
+          font.pixelSize: Theme.fontSize - 1
+        }
+
+        ListView {
+          id: list
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: pendingTitle.bottom
+          anchors.bottom: parent.bottom
+          anchors.leftMargin: 16
+          anchors.rightMargin: 16
+          anchors.bottomMargin: 16
+          anchors.topMargin: 6
+          clip: true
+          model: ReminderStore.items
+          boundsBehavior: Flickable.StopAtBounds
+
+          delegate: Rectangle {
+            id: row
+            required property var modelData
+            required property int index
+            width: list.width
+            height: 34
+            radius: Theme.radius
+            color: row.index === root.selectedIndex ? Theme.surface : "transparent"
+
+            Text {
+              anchors.left: parent.left
+              anchors.right: parent.right
+              anchors.leftMargin: 10
+              anchors.rightMargin: 10
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: Qt.formatTime(new Date(row.modelData.at), "HH:mm") + "  " + row.modelData.text
+              color: Theme.foreground
+              font.family: Theme.fontFamily
+              font.pixelSize: Theme.fontSize
+              elide: Text.ElideRight
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              hoverEnabled: true
+              onEntered: root.selectedIndex = row.index
+              onClicked: root.selectedIndex = row.index
+            }
           }
         }
       }

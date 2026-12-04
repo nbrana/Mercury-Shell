@@ -3,7 +3,7 @@
 // next or previous workspace, one per notch (touchpad deltas add up), clamped at the
 // ends. Empty workspaces are dimmed, the active one is filled, urgent ones are red.
 // niri's trailing empty workspace and named helper workspaces (`settings.hidden`,
-// default minimized, scratch and console) are left out unless they are active.
+// default scratch and console) are left out unless they are active.
 // A vertical bar stacks the numbers.
 
 pragma ComponentBehavior: Bound
@@ -22,7 +22,7 @@ Item {
   property int orientation: Qt.Horizontal
 
   readonly property bool vertical: workspaces.orientation === Qt.Vertical
-  readonly property var hiddenNames: Array.isArray(workspaces.settings.hidden) ? workspaces.settings.hidden : ["minimized", "scratch", "console"]
+  readonly property var hiddenNames: Array.isArray(workspaces.settings.hidden) ? workspaces.settings.hidden : ["scratch", "console"]
   readonly property int thickness: workspaces.bar && workspaces.bar.thickness ? workspaces.bar.thickness : Theme.barHeight
   property real wheelAccumulator: 0
 

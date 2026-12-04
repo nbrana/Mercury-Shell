@@ -9,6 +9,7 @@ binds SUPER+CTRL+Z                 # zoom: niri has no zoom action
 binds SUPER+CTRL+ALT+Z             # zoom: niri has no zoom action
 binds SUPER+MOUSE:272              # move window: niri does Mod+drag itself
 binds SUPER+MOUSE:273              # resize window: niri does Mod+right-drag itself
+binds SUPER+M                      # minimise to the dock: not wanted (2026-12-03)
 binds SUPER+SHIFT+W                # Omawrite: Omarchy's own app
 binds SUPER+SHIFT+XF86MENU         # Omarchy menu on the Copilot key; Super+Space opens Mercury's
 

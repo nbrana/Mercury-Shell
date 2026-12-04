@@ -223,6 +223,9 @@ PanelWindow {
           source: Apps.iconSource(cell.modelData)
           fillMode: Image.PreserveAspectFit
           asynchronous: true
+          // Decode at twice the drawn size (HiDPI), not at the file's size: app icons can be 1024 px.
+          sourceSize.width: width * 2
+          sourceSize.height: height * 2
           smooth: true
         }
 

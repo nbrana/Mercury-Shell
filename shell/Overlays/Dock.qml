@@ -9,17 +9,15 @@ import "DockModel.js" as Model
 
 // Dock, one per monitor (shell.qml makes one per screen with Variants; modelData is the screen).
 // Shows an apps button (opens DockAppGrid.qml), the pinned apps (Config "dock.pinned", desktop
-// ids), the running windows on this monitor grouped by app id, then minimised windows (niri
-// workspace "minimized").
+// ids), then the running windows on this monitor grouped by app id.
 // Config: dock.position (top|bottom|left|right), dock.visibility (always|first-app|hidden|off;
 // hidden slides the dock off its edge until the pointer reaches it; see "Auto-hide" below), dock.backdrop, dock.pinned.
-// Mouse: left click focuses the next window of a running app, restores a minimised one, or
-// launches a pinned app that is not running (the icon pulses). Right click opens the item's
-// menu. Middle click minimises (or restores). Drag a pinned icon along the dock to reorder the
+// Mouse: left click focuses the next window of a running app, or launches a pinned app that
+// is not running (the icon pulses). Right click opens the item's menu. Drag a pinned icon along the dock to reorder the
 // pins. Drag the dock itself (any gap or padding) to another edge, which is previewed by
 // DockMovePreview.qml; the bar's edge is never a target.
 // IPC target `dock` (handled only by the focused monitor's copy): toggle, show, hide, status,
-// position(p), visibility(v), pin(id), unpin(id), minimize(), apps(), grid().
+// position(p), visibility(v), pin(id), unpin(id), apps(), grid().
 Scope {
   id: dock
 
@@ -37,7 +35,6 @@ Scope {
     readonly property string dockVisibility: Model.normalizeVisibility(Config.get("dock.visibility", "always"))
     readonly property bool backdrop: Config.get("dock.backdrop", true) !== false
     readonly property var pinnedList: Model.pinnedIds(Config.get("dock.pinned", []))
-    readonly property bool minimizedReady: Model.hasNamedWorkspace(Niri.workspaces, Model.MINIMIZED_WORKSPACE)
     readonly property int pad: Theme.radius
     // The gap between the card and the screen edge, inside the window.
     readonly property int edgeMargin: root.pad
@@ -76,8 +73,7 @@ Scope {
     }
     readonly property bool menuOpen: root.menuItem !== null
     readonly property var menuEntry: root.menuItem ? root.entryFor(root.menuItem.key) : null
-    readonly property bool menuLive: !!root.menuItem && root.menuItem.windows.some(function(w) { return !w.minimized })
-    readonly property bool menuMinimizedOnly: !!root.menuItem && root.menuItem.windows.length > 0 && !root.menuLive
+    readonly property bool menuLive: !!root.menuItem && root.menuItem.windows.length > 0
     readonly property bool dragging: root.dragIndex >= 0 || root.movingDock
     readonly property int runningHere: root.countRunning()
     readonly property bool autohide: root.dockVisibility === "hidden"
@@ -186,8 +182,7 @@ Scope {
           visibility: root.dockVisibility,
           shown: root.wantVisible,
           pinned: root.pinnedList,
-          running: root.runningHere,
-          minimizedWorkspace: root.minimizedReady
+          running: root.runningHere
         })
       }
 
@@ -209,12 +204,6 @@ Scope {
         return root.setPinned(Model.normalizeId(id), false)
       }
 
-      function minimize(): string {
-        let w = Niri.focusedWindow
-        if (!w || w.id === undefined) return "no focused window"
-        return root.minimizeWindow(w.id) ? "ok" : "failed"
-      }
-
       function apps(): string {
         return JSON.stringify(root.pinnedList)
       }
@@ -232,7 +221,7 @@ Scope {
       }
     }
 
-    // Windows for the dock: this monitor's windows, plus every minimised window.
+    // Windows for the dock: this monitor's windows.
     function windowList() {
       let workspaces = Niri.workspaces
       let byId = {}
@@ -243,13 +232,11 @@ Scope {
         let w = wins[k]
         if (!w.appId) continue
         let ws = byId[String(w.workspaceId)]
-        let minimized = !!ws && ws.name === Model.MINIMIZED_WORKSPACE
-        if (!minimized && (!ws || ws.output !== root.screenName)) continue
+        if (!ws || ws.output !== root.screenName) continue
         list.push({
           key: Model.normalizeId(w.appId),
           hasEntry: true,
-          workspaceId: minimized ? null : w.workspaceId,
-          minimized: minimized,
+          workspaceId: w.workspaceId,
           focused: w.isFocused,
           id: w.id
         })
@@ -265,7 +252,7 @@ Scope {
       let n = 0
       for (let i = 0; i < root.items.length; i++) {
         let ws = root.items[i].windows
-        for (let j = 0; j < ws.length; j++) if (!ws[j].minimized) n++
+        n += root.items[i].windows.length
       }
       return n
     }
@@ -296,34 +283,10 @@ Scope {
       return "ok"
     }
 
-    // Moves a window to the minimized workspace (kept out of the focus path).
-    function minimizeWindow(id) {
-      if (!root.minimizedReady) {
-        root.notify("Minimising needs a niri workspace named \"minimized\" (add it to the niri config)")
-        return false
-      }
-      Niri.action(["move-window-to-workspace", "--window-id", String(id), "--focus", "false", Model.MINIMIZED_WORKSPACE])
-      return true
-    }
-
-    // Brings a minimised window back to this monitor's active workspace. The monitor is
-    // focused first, so the workspace index is this monitor's.
-    function restoreWindow(id) {
-      let ws = root.activeWorkspace()
-      if (!ws) return false
-      Util.run(["sh", "-c",
-        "niri msg action focus-monitor \"$1\" && niri msg action move-window-to-workspace --window-id \"$2\" --focus true \"$3\"",
-        "sh", root.screenName, String(id), String(ws.idx)])
-      return true
-    }
-
-    // The window an action on this item works on: a live one (the focused one first), else
-    // its first minimised one.
+    // The window an action on this item works on: the focused one, else its first.
     function focusTarget(item) {
-      let here = item.windows.filter(function(w) { return !w.minimized })
-      if (here.length === 0) return item.windows[0]
-      let focused = here.filter(function(w) { return w.focused })
-      return focused.length > 0 ? focused[0] : here[0]
+      let focused = item.windows.filter(function(w) { return w.focused })
+      return focused.length > 0 ? focused[0] : item.windows[0]
     }
 
     function launch(item) {
@@ -338,23 +301,13 @@ Scope {
     }
 
     function activate(item) {
-      let here = item.windows.filter(function(w) { return !w.minimized })
-      if (here.length > 0) {
+      if (item.windows.length > 0) {
         let ws = root.activeWorkspace()
-        let at = Model.pickWindow(here, ws ? ws.id : null)
-        Niri.focusWindow(here[at].id)
-      } else if (item.windows.length > 0) {
-        root.restoreWindow(item.windows[0].id)
+        let at = Model.pickWindow(item.windows, ws ? ws.id : null)
+        Niri.focusWindow(item.windows[at].id)
       } else {
         root.launch(item)
       }
-    }
-
-    // Middle click: minimise the app's window on this monitor, or restore it when it is minimised.
-    function toggleMinimize(item) {
-      let here = item.windows.filter(function(w) { return !w.minimized })
-      if (here.length > 0) root.minimizeWindow(root.focusTarget(item).id)
-      else if (item.windows.length > 0) root.restoreWindow(item.windows[0].id)
     }
 
     // Right click: the menu for this icon, placed beside it in card coordinates.
@@ -374,8 +327,6 @@ Scope {
       if (!item) return
       if (kind === "open") root.launch(item)
       else if (kind === "pin") root.setPinned(item.key, !item.pinned)
-      else if (kind === "minimize") root.minimizeWindow(root.focusTarget(item).id)
-      else if (kind === "restore") root.restoreWindow(item.windows[0].id)
       else if (kind === "close") Niri.closeWindow(root.focusTarget(item).id)
     }
 
@@ -540,9 +491,8 @@ Scope {
             required property int index
 
             readonly property var entry: root.entryFor(cell.modelData.key)
-            readonly property bool running: cell.modelData.windows.some(function(w) { return !w.minimized })
-            readonly property bool focused: cell.modelData.windows.some(function(w) { return w.focused && !w.minimized })
-            readonly property bool minimizedOnly: cell.modelData.windows.length > 0 && !cell.running
+            readonly property bool running: cell.modelData.windows.length > 0
+            readonly property bool focused: cell.modelData.windows.some(function(w) { return w.focused })
             readonly property bool missing: cell.modelData.pinned && cell.modelData.windows.length === 0 && !cell.entry
             readonly property string iconName: cell.entry && cell.entry.icon ? cell.entry.icon : cell.modelData.key
             readonly property real shiftPx: root.dragIndex === cell.index
@@ -573,8 +523,11 @@ Scope {
               source: Quickshell.iconPath(cell.iconName, true)
               fillMode: Image.PreserveAspectFit
               asynchronous: true
+              // Decode at twice the drawn size (HiDPI), not at the file's size: app icons can be 1024 px.
+              sourceSize.width: width * 2
+              sourceSize.height: height * 2
               smooth: true
-              opacity: cell.missing || cell.minimizedOnly ? 0.5 : 1
+              opacity: cell.missing ? 0.5 : 1
               scale: root.pulseKey === cell.modelData.key ? 1.15 : 1
               Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutBack } }
             }
@@ -610,7 +563,7 @@ Scope {
 
               anchors.fill: parent
               hoverEnabled: true
-              acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+              acceptedButtons: Qt.LeftButton | Qt.RightButton
               cursorShape: Qt.PointingHandCursor
 
               onPressed: (mouse) => {
@@ -649,7 +602,6 @@ Scope {
                   return
                 }
                 if (mouse.button === Qt.RightButton) root.openMenu(cell)
-                else if (mouse.button === Qt.MiddleButton) root.toggleMinimize(cell.modelData)
                 else root.activate(cell.modelData)
               }
             }
@@ -693,18 +645,8 @@ Scope {
             onTriggered: root.menuAction("pin")
           }
           PopupMenuRow {
-            text: "Minimise"
-            visible: root.menuLive
-            onTriggered: root.menuAction("minimize")
-          }
-          PopupMenuRow {
-            text: "Restore"
-            visible: root.menuMinimizedOnly
-            onTriggered: root.menuAction("restore")
-          }
-          PopupMenuRow {
             text: "Close window"
-            visible: root.menuLive || root.menuMinimizedOnly
+            visible: root.menuLive
             onTriggered: root.menuAction("close")
           }
           PopupMenuRow {

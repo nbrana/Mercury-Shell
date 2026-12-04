@@ -4,7 +4,8 @@
 # Usage: mercury-power-lid [status | reconcile [--dry-run] | on-close | on-open]
 #   status      show logind's lid actions, the lid state, and whether the inhibitor is held
 #   reconcile   hold logind's lid inhibitor while an external display is in use on a laptop
-#   on-close    lock the screen if the lid just closed with no external display (via the shell)
+#   on-close    lock the screen if the lid just closed with no external display (via the shell),
+#               unless long-run mode is on (mercury-long-run)
 #   on-open     reconcile again (waking is the lock screen's job)
 # Setting logind's lid actions needs root; see the status output for the command.
 set -euo pipefail
@@ -153,8 +154,13 @@ reconcile() {
   fi
 }
 
+# Long-run mode (mercury-long-run) keeps the session unlocked; its flag file is the shell's toggle.
+long_run_on() {
+  [[ -e ${XDG_STATE_HOME:-$HOME/.local/state}/mercury/toggles/long-run ]]
+}
+
 on_close() {
-  if lid_closed && [[ -z $(uncounted_displays) ]]; then
+  if lid_closed && [[ -z $(uncounted_displays) ]] && ! long_run_on; then
     # The lock screen is the shell's (Overlays/Lock.qml, IPC target "lock"). A shell that is not
     # running cannot lock, so say so instead of failing silently.
     if command -v qs >/dev/null 2>&1; then

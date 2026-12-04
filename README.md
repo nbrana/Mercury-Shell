@@ -124,7 +124,7 @@ targets is in `docs/ARCHITECTURE.md` (IPC targets).
   widget and take keyboard keys (Tab and Shift+Tab move between panels).
 - **Dock** (`Overlays/Dock.qml`): pinned and running apps on one edge. It hides until you
   reach the edge. Drag it to another edge, drag icons to reorder, and right-click for
-  minimise, restore, and close. The app grid opens from the dock's apps button or
+  open, keep in dock, and close. The app grid opens from the dock's apps button or
   `qs -c mercury ipc call dock grid`, and searches and launches. `Super+Alt+Space` opens it.
 - **Menu** (`Menu/`): the launcher and the system menus. Rows come from `shell/Menu/menu.json`.
   `Super+Space` or the bar's menu button opens the Mercury menu (apps, capture, toggles,
@@ -147,7 +147,7 @@ targets is in `docs/ARCHITECTURE.md` (IPC targets).
 - **Passwordless modes**: `bin/mercury-security-sudo` and `bin/mercury-security-login`
   print the commands to run (they need root). `active` reports whether a mode is on.
 - **App theming**: a theme change reaches the terminals, editors (Neovim, Helix, VS Code and
-  its forks), Obsidian, Chromium-family browsers, Qt apps (qtengine), fcitx5, gum and RGB
+  its forks), Obsidian, Files (Nautilus), Chromium-family browsers, Qt apps (qtengine), fcitx5, gum and RGB
   keyboards, as Omarchy's does.
 - **Install menu extras**: Gaming (Steam, Lutris, Heroic, RetroArch, Moonlight and more:
   `mercury-gaming`), Web Apps (`mercury-webapp`: a site in its own window), and Trigger →
@@ -160,7 +160,7 @@ targets is in `docs/ARCHITECTURE.md` (IPC targets).
 
 ## Keys for the bar and panels
 
-- `Super+M` minimises the focused window to the dock. `Super+Shift+Space` toggles the bar. `bar background cycle` cycles its background.
+- `Super+Shift+Space` toggles the bar. `bar background cycle` cycles its background.
 - `bar position <edge>` moves it. `mercury-config set bar.position '"left"'` does the same
   from a script.
 - In a panel: j/k or the arrows move, h/l adjust a row, Enter activates, Esc closes, and Tab

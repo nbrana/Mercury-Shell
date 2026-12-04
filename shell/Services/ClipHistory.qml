@@ -139,10 +139,13 @@ Singleton {
   }
 
   // Records every clipboard change through mercury-clipboard-store (see the top of this
-  // file). Restarted if it dies.
+  // file). Restarted if it dies. Quickshell does not stop a Process's children when the
+  // shell is killed or crashes, and wl-paste never writes to the closed pipe, so
+  // setpriv --pdeathsig ends it with the shell; otherwise each one left behind would store
+  // every copy again.
   Process {
     id: watcher
-    command: ["wl-paste", "--watch", root.storeTool]
+    command: ["setpriv", "--pdeathsig", "TERM", "wl-paste", "--watch", root.storeTool]
     running: true
     onExited: restartTimer.restart()
   }

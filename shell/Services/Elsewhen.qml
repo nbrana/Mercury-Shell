@@ -2,8 +2,10 @@ pragma Singleton
 pragma ComponentBehavior: Bound
 
 // World clock state for the Elsewhen panel (port of Omarchy's elsewhen model, scoped to the
-// city list, times, weather, people and the timezone change; the globe is not ported). Pure
-// JS time maths through Intl, so nothing here needs a daemon.
+// city list, times, weather, people and the timezone change; the globe is not ported).
+// Qt's JavaScript engine has no Intl, so zone offsets come from the tz database through one
+// `zdump` run (ElsewhenZones.js), repeated when the cities change and every hour (which also
+// picks up a new system timezone). Until it answers, times read "--:--".
 //
 // Settings (Config): elsewhen.cities is a list of { label, zone, latitude, longitude,
 //   people: [string] }. The default is three cities. elsewhen.hour24 (bool) overrides the
@@ -12,7 +14,7 @@ pragma ComponentBehavior: Bound
 //   temp, code, night, people, isLocal, hasWeather, hourNow (fraction of the city's local
 //   hour), daylight (24 booleans for the city's local day, one per hour)), localZone,
 //   localLabel, catalogue (bundled city list), sun (subsolar point, for the globe),
-//   weatherReady, weatherLoading, now (ms, ticks every 30 s).
+//   weatherReady, weatherLoading, now (ms, ticks on the minute through WallClock).
 // Actions: addCity(place), removeCity(index), setPeople(index, text), makeLocal(index),
 //   search(text, limit) -> [place], refreshWeather().
 // IPC target `elsewhen`: status, refresh, add <label>|<zone>, remove <index>.
@@ -22,20 +24,45 @@ import Quickshell.Io
 import qs.Commons
 import qs.Services
 import "../Bar/panels/ElsewhenGlobe.js" as Globe
+import "ElsewhenZones.js" as Zones
 
 Singleton {
   id: root
 
-  readonly property string localZone: {
-    try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" }
-    catch (e) { return "UTC" }
-  }
+  // The machine's zone, from the /etc/localtime link (set with the zone table).
+  property string localZone: "UTC"
+  // ElsewhenZones.parseZdump output for the local zone and every city's zone.
+  property var zoneTable: ({})
+  property int zoneRun: 0
   readonly property bool localHour24: {
     var setting = Config.get("elsewhen.hour24", null)
     if (typeof setting === "boolean") return setting
-    try { return Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12 === false }
-    catch (e) { return false }
+    // The locale's short time format has an AM/PM field ("h:mm AP") when it is a 12-hour one.
+    return !/a/i.test(Qt.locale().timeFormat(Locale.ShortFormat))
   }
+
+  // One zdump over last year to two years ahead: every DST change in that range is exact.
+  function refreshZones() {
+    var zones = []
+    for (let i = 0; i < root.cities.length; i++) {
+      if (zones.indexOf(root.cities[i].zone) === -1) zones.push(root.cities[i].zone)
+    }
+    var run = ++root.zoneRun
+    Util.capture(["sh", "-c",
+      'z=$(readlink /etc/localtime 2>/dev/null) || z=""; z=${z#*zoneinfo/}; z=${z:-UTC}; ' +
+      'echo "local $z"; y=$(date +%Y); zdump -v -c "$((y - 1)),$((y + 2))" "$z" "$@" 2>/dev/null; true',
+      "sh"].concat(zones), function(out) {
+      if (run !== root.zoneRun) return
+      var first = String(out).split("\n")[0]
+      if (first.indexOf("local ") === 0) root.localZone = first.slice(6).trim() || "UTC"
+      root.zoneTable = Zones.parseZdump(out)
+    })
+  }
+
+  onCitiesChanged: root.refreshZones()
+  // Hourly: a changed system timezone, and a range that slides with the year.
+  onNowChanged: if (new Date(root.now).getMinutes() === 0) root.refreshZones()
+  Component.onCompleted: root.refreshZones()
 
   readonly property var defaultCities: [
     { label: "Los Angeles", zone: "America/Los_Angeles", latitude: 34.05, longitude: -118.24, people: [] },
@@ -61,12 +88,10 @@ Singleton {
     return out
   }
 
-  property real now: Date.now()
-  Timer {
-    interval: 30000
-    running: true
-    repeat: true
-    onTriggered: root.now = Date.now()
+  // Ticks on the minute, with the bar clock, and re-reads the time after resume.
+  readonly property real now: minuteClock.date.getTime()
+  WallClock {
+    id: minuteClock
   }
 
   // Bundled catalogue of cities: rows of [name, zone, latitude, longitude, tier].
@@ -88,22 +113,14 @@ Singleton {
 
   // Returns the offset from UTC of `zone` at `ms`, in minutes.
   function offsetMinutes(ms, zone) {
-    var parts = root.partsIn(ms, zone)
-    if (!parts) return 0
-    var asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour % 24, parts.minute, parts.second)
-    return Math.round((asUtc - Math.floor(ms / 1000) * 1000) / 60000)
+    var offset = Zones.offsetAt(root.zoneTable, zone, ms)
+    return offset === null ? 0 : offset
   }
 
+  // The wall clock in `zone` at `ms`: { year, month, day, hour, minute, second, weekday },
+  // or null while the zone table has not loaded or does not know the zone.
   function partsIn(ms, zone) {
-    try {
-      let f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric",
-        month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" })
-      let out = {}
-      f.formatToParts(new Date(ms)).forEach(function(p) { out[p.type] = Number(p.value) })
-      return out
-    } catch (e) {
-      return null
-    }
+    return Zones.partsAt(root.zoneTable, zone, ms)
   }
 
   // Signed hour label relative to the machine's own time ("Same time", "+9h", "-5:30h").
@@ -135,11 +152,7 @@ Singleton {
     if (days === 0) return "Today"
     if (days === 1) return "Tomorrow"
     if (days === -1) return "Yesterday"
-    try {
-      return new Date(ms).toLocaleDateString("en-US", { timeZone: zone, weekday: "long" })
-    } catch (e) {
-      return ""
-    }
+    return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][there.weekday]
   }
 
   function weatherFor(city) {

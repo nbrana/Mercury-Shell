@@ -13,6 +13,9 @@ window-padding-y = 14
 confirm-close-surface = false
 resize-overlay = never
 gtk-toolbar-style = flat
+# No GTK header bar: niri asks for client-side decorations, so Ghostty would draw its own
+# title bar (Hyprland, under Omarchy, draws none). Tabs still show in their own bar.
+window-decoration = none
 
 # Cursor
 cursor-style = block

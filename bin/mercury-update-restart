@@ -41,7 +41,7 @@ run() {
 # Restarts the shell under a still of the screens (shell/restart-cover.qml), lifted once the
 # new shell's wallpaper is up (IPC cover ready) or after 4 s at most.
 restart_shell() {
-  local shell_dir cover_qml socket cover_pid deadline
+  local shell_dir cover_qml socket cover_pid deadline pid
   shell_dir=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/../shell" && pwd)
   cover_qml=$shell_dir/restart-cover.qml
   socket=${XDG_RUNTIME_DIR:-/run/user/$UID}/mercury-restart-cover.sock
@@ -57,8 +57,15 @@ restart_shell() {
     done
   fi
 
+  # qs kill stops one instance. A second one would stay up beside the new shell: Quickshell's
+  # crash handler relaunches an instance that crashes (even while exiting) as a bare
+  # /usr/bin/quickshell, so stop every live instance qs list knows for this config.
   qs kill -c mercury >/dev/null 2>&1 || true
-  setsid -f qs -c mercury >/dev/null 2>&1 </dev/null
+  for pid in $(qs list -c mercury 2>/dev/null | awk '/Process ID:/ { print $3 }'); do
+    [[ $(readlink "/proc/$pid/exe" 2>/dev/null) == */quickshell ]] && kill "$pid" 2>/dev/null
+  done
+  # Through mercury-shell, so a restart gets the same allocator settings as login.
+  setsid -f "$shell_dir/../bin/mercury-shell" >/dev/null 2>&1 </dev/null
 
   if [[ -n $cover_pid ]]; then
     deadline=$((SECONDS + 4))

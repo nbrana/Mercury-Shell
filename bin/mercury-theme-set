@@ -6,11 +6,12 @@
 #                iconFamily once a font is set
 #   niri.kdl     focus ring and border colours, for niri's config to include
 #   ghostty.conf, foot.ini, alacritty.toml, kitty.conf, tmux.conf, btop.theme, neovim.lua,
-#   helix.toml, obsidian.css, vscode-theme.json, chromium.theme, qtengine.colors,
-#   fcitx5-theme.conf, gum.sh, keyboard.rgb
+#   helix.toml, obsidian.css, nautilus.css, vscode-theme.json, chromium.theme,
+#   qtengine.colors, fcitx5-theme.conf, gum.sh, keyboard.rgb
 #                only for the programs installed (Ghostty, kitty, btop, tmux and Helix are
 #                applied to running instances; Neovim reads its file at start; the Obsidian
-#                stylesheet is copied into each vault by mercury-theme-set-obsidian; VS Code,
+#                stylesheet is copied into each vault by mercury-theme-set-obsidian; Files
+#                (Nautilus) reads nautilus.css through gtk.css, mercury-theme-set-nautilus; VS Code,
 #                browsers, Qt, fcitx5 and RGB keyboards through mercury-theme-set-<app>)
 # It also sets GNOME's colour scheme (dark or light, from the theme's `mode` or its background),
 # which GTK apps such as Files and browsers follow.
@@ -301,6 +302,10 @@ fi
 if command -v obsidian >/dev/null 2>&1; then
   render obsidian.css.tpl obsidian.css
   "$BIN_DIR/mercury-theme-set-obsidian" || true
+fi
+if command -v nautilus >/dev/null 2>&1; then
+  render nautilus.css.tpl nautilus.css
+  "$BIN_DIR/mercury-theme-set-nautilus" || true
 fi
 if command -v btop >/dev/null 2>&1; then
   render btop.theme.tpl btop.theme

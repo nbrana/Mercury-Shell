@@ -632,7 +632,7 @@ PanelWindow {
     if (v.kind === "tree") {
       if (v.id === "") t = "Go"
       else {
-        var n = tree.nodes[v.id]
+        let n = tree.nodes[v.id]
         t = n ? (n.title || n.label) : ""
       }
     } else if (v.kind === "apps" || v.kind === "grid") t = "Apps"

@@ -52,6 +52,7 @@ qrencode                # Wi-Fi QR code in the network panel (mercury-network-qr
 ddcutil                 # external monitor brightness (mercury-display-brightness)
 fastfetch               # System > About
 ffmpegthumbnailer       # video wallpaper thumbnails (mercury-background-thumbs); Files' video thumbnails
+libvips                 # vipsthumbnail: cached background switcher previews (mercury-background-thumbs --still-cache)
 gum                     # styled prompts in terminal tools, themed by mercury-theme-set (gum.sh)
 
 # System support, as Omarchy installs it

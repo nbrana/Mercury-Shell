@@ -155,7 +155,7 @@ Item {
       ]
       readonly property real ridgeTotal: {
         var total = 0
-        for (var i = 0; i < ridges.length; i++) total += ridges[i].length
+        for (let i = 0; i < ridges.length; i++) total += ridges[i].length
         return total
       }
       // How much of the print is lit, 0 to 1, drawn along the ridges from the
@@ -179,7 +179,7 @@ Item {
           // The length of ridge before this one, and how much of this one is lit.
           readonly property real before: {
             var sum = 0
-            for (var i = 0; i < index; i++) sum += whorl.ridges[i].length
+            for (let i = 0; i < index; i++) sum += whorl.ridges[i].length
             return sum
           }
           readonly property real lit: Math.max(0, Math.min(modelData.length, whorl.filled * whorl.ridgeTotal - before))

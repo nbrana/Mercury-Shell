@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Makes Files (Nautilus) follow the theme: ~/.config/gtk-4.0/gtk.css, the stylesheet every
+# GTK 4 app reads, gets one line that imports ~/.config/mercury/theme/nautilus.css (written
+# by mercury-theme-set; its rules match only Nautilus's windows). The rest of gtk.css is the
+# user's and is left as it is. GTK reads gtk.css when an app starts, so a running Nautilus
+# is asked to quit (it has no window open, or the theme waits for its next start); one with
+# windows open keeps the old colours until it restarts.
+# Usage: mercury-theme-set-nautilus
+set -euo pipefail
+
+state="$HOME/.config/mercury/theme"
+gtk_dir="${XDG_CONFIG_HOME:-$HOME/.config}/gtk-4.0"
+css="$gtk_dir/gtk.css"
+line='@import url("file://'"$state"'/nautilus.css"); /* Mercury: Files follows the theme */'
+
+[[ -f $state/nautilus.css ]] || exit 0
+
+mkdir -p -- "$gtk_dir"
+if [[ ! -e $css ]]; then
+  printf '%s\n' "$line" >"$css"
+elif ! grep -qF -- "$state/nautilus.css" "$css"; then
+  # @import has to come before any rule, so the line goes first.
+  tmp=$(mktemp -- "$gtk_dir/.gtk.css.XXXXXX")
+  { printf '%s\n' "$line"; cat -- "$css"; } >"$tmp"
+  # Write through a symlinked gtk.css (dotfile managers) instead of replacing the link.
+  cat -- "$tmp" >"$css"
+  rm -f -- "$tmp"
+fi
+
+# Nautilus stays resident after its last window closes; quitting that copy makes the next
+# window start fresh with the new colours. Open windows are not closed.
+if command -v nautilus >/dev/null 2>&1 && pgrep -x nautilus >/dev/null 2>&1; then
+  if [[ $(niri msg -j windows 2>/dev/null | jq '[.[] | select(.app_id == "org.gnome.Nautilus")] | length' 2>/dev/null) == 0 ]]; then
+    nautilus -q >/dev/null 2>&1 || true
+  fi
+fi

@@ -31,13 +31,14 @@ Status: `[ ]` to do, `[x]` done, `[-]` skipped (reason given).
 - [x] O5 Tailscale, Dropbox, Agents: poll less, refresh on panel open.
 - [x] O6 Brightness keys handled in the shell (one brightnessctl write, OSD in process).
 - [x] O7 Per-monitor timers moved into shared services.
-- [-] O8 Rare overlays loaded on demand.
+- [x] O8 Rare overlays loaded on demand.
 - [x] O9 Hot-path scripts: fewer forks.
 
 ### Parity: theming, config, covers
 - [x] T1 Theme templates: Chromium, VS Code, Qt (qtengine), fcitx5, gum, keyboard RGB.
 - [x] T2 Dotfiles: xdg-desktop-portal for niri, starship, lazygit, alacritty, kitty, Chromium Wayland flags, wireplumber, fcitx5.
 - [x] T3 Restart cover for shell restarts; shutdown cover.
+- [x] T4 Background switcher: Omarchy's image picker look and logic; Super+Ctrl+Space/W and Appearance > Background open it.
 
 ### System layer
 - [x] S1 Hardware fixes (omarchy/install/hardware).
@@ -134,19 +135,71 @@ Each finished item: what changed, the files, how it was checked, and what still 
   them (each bar ran its own before). Checked: qmllint.
 - Left as is: custom command widgets (user-defined), panel timers (only while open).
 
-### O8 Lazy overlays (deferred)
+### O8 Lazy overlays
 - Every overlay (Clipboard, Emoji, ImagePicker, Reminders, Fingerprint, Polkit, Toggles,
   Capture) builds its window at start and keeps its IPC handler in the same file. Lazy
   loading means splitting the handler from the window in each; without a live shell the
   saving can't be measured, so this waits for `tools/mercury-measure` numbers.
 - Added `tools/mercury-measure [SECONDS] [--json]`: RSS, PSS, threads, fds, resident
   children, shell and subprocess CPU, processes started.
+- Done 2026-12-03. Clipboard, Emoji, Reminders, Fingerprint, Toggles and Capture build
+  their window in a `LazyLoader` on open and destroy it on close; state, functions and the
+  IPC handler stay on the root (pattern: ARCHITECTURE.md, Conventions, Overlays). Toggles
+  and Capture were a `PanelWindow` at the root and are now an `Item` around the loader.
+  Emoji reads EmojiData.json (87 KB) on its first open, not at start.
+- Not converted: ImagePicker (PreviewHold already releases decoded previews a minute after
+  closing, and its open waits on layout state inside the window), Polkit (the password
+  field is part of the auth flow), Lock, NotificationHistory.
+- Measured. Test instance with only these overlays: unopened 110.6 MB (eager) against
+  107.7 MB (lazy), against 92.5 MB with no overlays: most of the cost is loading the
+  types and the services they reference, not the hidden windows. After opening and
+  closing each one: about 130 MB either way; destroying the window gives little back.
+  Live shell, the same open/close cycle three times: eager fresh to after +6 to +11 MB,
+  lazy +2 to +6 MB, inside the 10 to 20 MB spread between fresh starts. Open time (ipc
+  call to return, which includes starting the qs client): 17 to 30 ms in both.
+- Checked: qmllint clean; each overlay opens on the focused output, takes the keyboard
+  (Escape closes Capture), unmaps on close; fingerprint demo and close; no log warnings.
+- Found while measuring: killing qs while it hot-reloads (files copied in, then
+  `mercury-update-restart`) segfaults the old instance on exit, and Quickshell's crash
+  handler relaunches it as a bare `/usr/bin/quickshell` with a crash dialog. `qs kill -c
+  mercury` stops one instance only, so the relaunched one stayed up as a second shell
+  (second bar, owning org.freedesktop.Notifications). `mercury-update-restart` now also
+  kills every live instance `qs list -c mercury` reports.
+- Also found: every killed or crashed shell left its `wl-paste --watch` behind (15 by the
+  end, each storing every copy again). `Services/ClipHistory.qml` runs it under
+  `setpriv --pdeathsig TERM`; checked with a test instance killed by SIGKILL (no orphan).
 
 ### O9 Hot-path scripts
 - `bin/mercury-clipboard-store` (runs on every copy): the password-hint check, the last
   state read and the state directory check are done in bash (was grep, head and mkdir per
   copy). Checked: `bash -n`, `--status`, a clear, and the hint check with stubbed wl-paste.
 - The other frequent spawns on an idle desktop are `tailscale status` (30 s, as Omarchy).
+
+### O10 Memory, polling and the world clock (2026-12-03)
+- Measured: qs RSS 812 MB after a 7-hour day (baseline 432 MB). The JS heap was about 18 MB;
+  the rest was native heap. No single feature leaks: open/close cycles of every bar panel,
+  launcher, menu, clipboard, emoji, notification history, OSD, toggles, reminders,
+  screensaver, dock, image picker, 8 wallpaper changes, 6 theme reloads and 6 config hot
+  reloads each settle flat after their first use.
+- Quickshell links jemalloc on its defaults (32 arenas here, no background purge).
+  `bin/mercury-shell` starts qs with `MALLOC_CONF=background_thread:true,narenas:2,
+  dirty_decay_ms:1000,muzzy_decay_ms:0`; niri and `mercury-update-restart` both use it.
+  The same panel stress run (4 rounds): defaults fresh 396 MB, then about 515 MB; tuned
+  fresh 308 MB, then about 400 MB.
+- `Util.capture`: a command that cannot start (Quickshell emits no exited and no
+  streamFinished, only running false without started) now calls back ("", 127) and frees
+  the Process. Before, the callback never ran and the Process stayed alive. A throwing
+  callback no longer keeps it alive either. The same fix is in Tailscale's captureBoth.
+- Tailscale: the closed-panel poll backs off from 30 s to 5 minutes while tailscaled is not
+  running (each `tailscale status` then waits about 2 s and fails).
+- Dock and dock app grid icons decode at twice their drawn size (were the file's size).
+- `WallClock` and `WallClockSync` moved from Ui/ to Commons/, so services can use them.
+  Elsewhen ticks with WallClock (on the minute, resynced after resume; was 30 s).
+- Elsewhen never showed a time: it used `Intl`, which Qt's JavaScript engine does not have,
+  so every city read "--:--" and "Same time", and localZone was always UTC. Offsets now come
+  from one `zdump -v` run (`Services/ElsewhenZones.js`), exact across DST changes.
+  Checked against `TZ=... date` for Los Angeles, Paris and Tokyo, and ElsewhenZones.js against
+  zdump output (the DST second, a half-hour zone, a fixed zone, an unknown zone).
 
 ### T1 App theming
 - `mercury-theme-set` render(): `_rgb` forms ("r,g,b"), `theme_type`, and Omarchy's
@@ -202,6 +255,23 @@ Each finished item: what changed, the files, how it was checked, and what still 
   on the theme background.
 - Checked: qmllint clean; bash -n; dry runs. Not run live (agents never start qs).
 - Live test: Update > Process > Shell (no flash of an empty desktop); System > Logout.
+
+### T4 Background switcher
+- `shell/Overlays/ImagePicker.qml` follows `omarchy/shell/plugins/image-picker`: no backdrop,
+  title or hint line; Omarchy's fixed sizes (768x475 card, 108x432 slices overlapping by 30,
+  28 px slant); only the slices that fit the screen are built; Left/Right wrap; no slide
+  animation. Labels and type-to-filter in theme and file modes only, as Omarchy.
+- Backgrounds and themes open from the rows kept from the last open and refresh behind;
+  a first open with nothing to show sends a notification. A theme change drops the kept
+  background rows. The card stays hidden until its previews decode (400 ms at most), the
+  selected preview first. A background change from elsewhere moves the selection while the
+  user has not moved off the starting one. While scrubbing, a click on the band picks.
+- `bin/mercury-background-thumbs --still-cache`: 1536x864 still previews from vipsthumbnail
+  (libvips, now in `packages/optional.txt`) or magick, made detached after the first open.
+- `niri/mercury.kdl` binds and the `appearance.background` menu row call `imagepicker
+  backgrounds` (the row's Next and Choose children are gone, as in Omarchy).
+- Checked: qmllint; live: cold and warm open, Right wraps, Esc leaves the background, theme
+  mode label and filter; still cache tested with a stub generator.
 
 ### S1 Hardware fixes
 - `bin/mercury-hardware-setup` (install.sh step 6b; Trigger > Hardware > Apply Hardware

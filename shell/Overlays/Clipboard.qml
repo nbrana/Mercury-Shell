@@ -24,6 +24,8 @@ Item {
   property int selectedIndex: 0
   property bool clearArmed: false
   property var screenAtOpen: null
+  // The open window's list; null while closed.
+  property ListView listView: null
 
   readonly property var rows: root.filterRows(ClipHistory.entries, root.filterText)
 
@@ -56,7 +58,6 @@ Item {
     root.clearArmed = false
     ClipHistory.refresh()
     root.opened = true
-    Qt.callLater(function () { keyCatcher.forceActiveFocus() })
   }
 
   function close() {
@@ -74,7 +75,7 @@ Item {
     var n = root.rows.length
     if (n === 0) return
     root.selectedIndex = Math.max(0, Math.min(n - 1, root.selectedIndex + delta))
-    list.positionViewAtIndex(root.selectedIndex, ListView.Contain)
+    if (root.listView) root.listView.positionViewAtIndex(root.selectedIndex, ListView.Contain)
   }
 
   // Copies the selected entry. Unless copyOnly, pastes it once wl-copy has the
@@ -147,156 +148,165 @@ Item {
     onTriggered: Util.run(["wtype", "-M", "shift", "-k", "Insert", "-m", "shift"])
   }
 
-  PanelWindow {
-    id: panel
-    visible: root.opened
-    screen: root.screenAtOpen
-    color: "transparent"
-    exclusionMode: ExclusionMode.Ignore
-    anchors { top: true; bottom: true; left: true; right: true }
-    WlrLayershell.namespace: "mercury-clipboard"
-    WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+  // Built on open and destroyed on close (docs/ARCHITECTURE.md, Overlays).
+  LazyLoader {
+    active: root.opened
 
-    Rectangle {
-      anchors.fill: parent
-      color: Qt.alpha(Theme.background, 0.6)
-    }
+    PanelWindow {
+      id: panel
+      visible: true
+      screen: root.screenAtOpen
+      Component.onCompleted: {
+        root.listView = list
+        keyCatcher.forceActiveFocus()
+      }
+      color: "transparent"
+      exclusionMode: ExclusionMode.Ignore
+      anchors { top: true; bottom: true; left: true; right: true }
+      WlrLayershell.namespace: "mercury-clipboard"
+      WlrLayershell.layer: WlrLayer.Overlay
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
-    MouseArea {
-      anchors.fill: parent
-      onClicked: root.close()
-    }
+      Rectangle {
+        anchors.fill: parent
+        color: Qt.alpha(Theme.background, 0.6)
+      }
 
-    Item {
-      id: keyCatcher
-      anchors.fill: parent
-      focus: true
-      Keys.onPressed: (event) => { event.accepted = root.handleKey(event) }
-    }
-
-    Card {
-      anchors.centerIn: parent
-      width: Math.min(640, panel.width - 32)
-      height: Math.min(560, panel.height - 32)
-
-      // Swallows clicks on the card so they do not reach the scrim.
-      MouseArea { anchors.fill: parent }
+      MouseArea {
+        anchors.fill: parent
+        onClicked: root.close()
+      }
 
       Item {
-        id: titleBar
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.margins: 16
-        height: 32
+        id: keyCatcher
+        anchors.fill: parent
+        focus: true
+        Keys.onPressed: (event) => { event.accepted = root.handleKey(event) }
+      }
 
-        Icon {
-          id: searchIcon
+      Card {
+        anchors.centerIn: parent
+        width: Math.min(640, panel.width - 32)
+        height: Math.min(560, panel.height - 32)
+
+        // Swallows clicks on the card so they do not reach the scrim.
+        MouseArea { anchors.fill: parent }
+
+        Item {
+          id: titleBar
           anchors.left: parent.left
-          anchors.verticalCenter: parent.verticalCenter
-          glyph: ""
-          color: Theme.muted
-        }
-
-        Text {
-          anchors.left: searchIcon.right
           anchors.right: parent.right
-          anchors.leftMargin: 10
-          anchors.verticalCenter: parent.verticalCenter
-          textFormat: Text.PlainText
-          text: root.filterText || "Search clipboard history"
-          color: root.filterText ? Theme.foreground : Theme.muted
-          font.family: Theme.fontFamily
-          font.pixelSize: Theme.fontSize + 2
-          elide: Text.ElideRight
-        }
-      }
-
-      Text {
-        id: hint
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        anchors.margins: 16
-        textFormat: Text.PlainText
-        text: root.clearArmed
-          ? "Press Shift+Delete again to clear the whole history"
-          : "Return paste   Shift+Return copy   Alt+Return open   Delete remove   Shift+Delete x2 clear   Esc close"
-        color: root.clearArmed ? Theme.urgent : Theme.muted
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.fontSize - 1
-        elide: Text.ElideRight
-      }
-
-      ListView {
-        id: list
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: titleBar.bottom
-        anchors.bottom: hint.top
-        anchors.leftMargin: 16
-        anchors.rightMargin: 16
-        anchors.topMargin: 8
-        anchors.bottomMargin: 8
-        clip: true
-        model: root.rows
-        boundsBehavior: Flickable.StopAtBounds
-
-        delegate: Rectangle {
-          id: row
-          required property var modelData
-          required property int index
-          width: list.width
-          height: 36
-          radius: Theme.radius
-          color: row.index === root.selectedIndex ? Theme.surface : "transparent"
+          anchors.top: parent.top
+          anchors.margins: 16
+          height: 32
 
           Icon {
-            id: kindIcon
+            id: searchIcon
             anchors.left: parent.left
-            anchors.leftMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            visible: row.modelData.image !== ""
-            glyph: "\u{f02e9}"
+            glyph: ""
             color: Theme.muted
           }
 
           Text {
-            anchors.left: kindIcon.visible ? kindIcon.right : parent.left
+            anchors.left: searchIcon.right
             anchors.right: parent.right
             anchors.leftMargin: 10
-            anchors.rightMargin: 10
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
-            text: row.modelData.image !== "" ? "Image (" + row.modelData.image + ")  " + row.modelData.preview.replace(/^\[\[ binary data /, "").replace(/ \]\]$/, "") : row.modelData.preview
-            color: Theme.foreground
+            text: root.filterText || "Search clipboard history"
+            color: root.filterText ? Theme.foreground : Theme.muted
             font.family: Theme.fontFamily
-            font.pixelSize: Theme.fontSize
+            font.pixelSize: Theme.fontSize + 2
             elide: Text.ElideRight
           }
+        }
 
-          MouseArea {
-            anchors.fill: parent
-            hoverEnabled: true
-            onEntered: root.selectedIndex = row.index
-            onClicked: {
-              root.selectedIndex = row.index
-              root.activate(false)
+        Text {
+          id: hint
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.bottom: parent.bottom
+          anchors.margins: 16
+          textFormat: Text.PlainText
+          text: root.clearArmed
+            ? "Press Shift+Delete again to clear the whole history"
+            : "Return paste   Shift+Return copy   Alt+Return open   Delete remove   Shift+Delete x2 clear   Esc close"
+          color: root.clearArmed ? Theme.urgent : Theme.muted
+          font.family: Theme.fontFamily
+          font.pixelSize: Theme.fontSize - 1
+          elide: Text.ElideRight
+        }
+
+        ListView {
+          id: list
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: titleBar.bottom
+          anchors.bottom: hint.top
+          anchors.leftMargin: 16
+          anchors.rightMargin: 16
+          anchors.topMargin: 8
+          anchors.bottomMargin: 8
+          clip: true
+          model: root.rows
+          boundsBehavior: Flickable.StopAtBounds
+
+          delegate: Rectangle {
+            id: row
+            required property var modelData
+            required property int index
+            width: list.width
+            height: 36
+            radius: Theme.radius
+            color: row.index === root.selectedIndex ? Theme.surface : "transparent"
+
+            Icon {
+              id: kindIcon
+              anchors.left: parent.left
+              anchors.leftMargin: 10
+              anchors.verticalCenter: parent.verticalCenter
+              visible: row.modelData.image !== ""
+              glyph: "\u{f02e9}"
+              color: Theme.muted
+            }
+
+            Text {
+              anchors.left: kindIcon.visible ? kindIcon.right : parent.left
+              anchors.right: parent.right
+              anchors.leftMargin: 10
+              anchors.rightMargin: 10
+              anchors.verticalCenter: parent.verticalCenter
+              textFormat: Text.PlainText
+              text: row.modelData.image !== "" ? "Image (" + row.modelData.image + ")  " + row.modelData.preview.replace(/^\[\[ binary data /, "").replace(/ \]\]$/, "") : row.modelData.preview
+              color: Theme.foreground
+              font.family: Theme.fontFamily
+              font.pixelSize: Theme.fontSize
+              elide: Text.ElideRight
+            }
+
+            MouseArea {
+              anchors.fill: parent
+              hoverEnabled: true
+              onEntered: root.selectedIndex = row.index
+              onClicked: {
+                root.selectedIndex = row.index
+                root.activate(false)
+              }
             }
           }
         }
-      }
 
-      Text {
-        anchors.centerIn: list
-        visible: root.rows.length === 0
-        textFormat: Text.PlainText
-        text: !ClipHistory.available ? "Install cliphist to keep a clipboard history"
-          : (ClipHistory.entries.length === 0 ? "Clipboard history is empty" : "No entries match")
-        color: Theme.muted
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.fontSize
+        Text {
+          anchors.centerIn: list
+          visible: root.rows.length === 0
+          textFormat: Text.PlainText
+          text: !ClipHistory.available ? "Install cliphist to keep a clipboard history"
+            : (ClipHistory.entries.length === 0 ? "Clipboard history is empty" : "No entries match")
+          color: Theme.muted
+          font.family: Theme.fontFamily
+          font.pixelSize: Theme.fontSize
+        }
       }
     }
   }

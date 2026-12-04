@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -44,7 +46,6 @@ Item {
     root.opened = false
     enrollment.cancel()
     fadeOut.stop()
-    view.settle()
   }
 
   FingerprintEnrollment {
@@ -61,42 +62,47 @@ Item {
     }
   }
 
-  PanelWindow {
-    id: window
+  // Built on open and destroyed on close (docs/ARCHITECTURE.md, Overlays).
+  LazyLoader {
+    active: root.opened
 
-    // The authorization prompt comes first, on its own: map once the helper is running.
-    visible: root.opened && enrollment.phase !== "idle" && enrollment.phase !== "auth"
-    onVisibleChanged: {
-      if (visible) Qt.callLater(function () {
-        if (root.opened && window.visible) view.transmit()
-      })
-    }
-    anchors { top: true; bottom: true; left: true; right: true }
-    color: "transparent"
-    exclusionMode: ExclusionMode.Ignore
-    WlrLayershell.namespace: "mercury-fingerprint"
-    WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
+    PanelWindow {
+      id: window
 
-    Rectangle {
-      anchors.fill: parent
-      color: Qt.rgba(0, 0, 0, 0.82)
-      opacity: root.veil
-
-      // A stray click must not throw away a scan in flight.
-      MouseArea {
-        anchors.fill: parent
-        onClicked: if (!enrollment.busy) root.close()
+      // The authorization prompt comes first, on its own: map once the helper is running.
+      visible: root.opened && enrollment.phase !== "idle" && enrollment.phase !== "auth"
+      onVisibleChanged: {
+        if (visible) Qt.callLater(function () {
+          if (root.opened && window.visible) view.transmit()
+        })
       }
-    }
+      anchors { top: true; bottom: true; left: true; right: true }
+      color: "transparent"
+      exclusionMode: ExclusionMode.Ignore
+      WlrLayershell.namespace: "mercury-fingerprint"
+      WlrLayershell.layer: WlrLayer.Overlay
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
-    FingerprintView {
-      id: view
-      anchors.fill: parent
-      ctl: enrollment
-      onCloseRequested: root.close()
-      onSignedOff: if (root.opened) fadeOut.restart()
-      opacity: root.veil
+      Rectangle {
+        anchors.fill: parent
+        color: Qt.rgba(0, 0, 0, 0.82)
+        opacity: root.veil
+
+        // A stray click must not throw away a scan in flight.
+        MouseArea {
+          anchors.fill: parent
+          onClicked: if (!enrollment.busy) root.close()
+        }
+      }
+
+      FingerprintView {
+        id: view
+        anchors.fill: parent
+        ctl: enrollment
+        onCloseRequested: root.close()
+        onSignedOff: if (root.opened) fadeOut.restart()
+        opacity: root.veil
+      }
     }
   }
 

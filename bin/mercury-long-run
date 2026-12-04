@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Long-run mode, for long unattended sessions (builds, agent runs). The displays still go dark
+# on idle (Overlays/Idle's screensaver and displays-off steps), but the session never locks and
+# the machine never sleeps until the mode is turned off.
+#   on         sets the `long-run` flag (a Services/Toggles flag file: Overlays/Idle skips its
+#              lock step and mercury-power-lid skips the lid-close lock), and holds a logind
+#              block inhibitor on sleep, idle, the lid switch and the suspend and hibernate keys
+#              (user unit mercury-long-run.service)
+#   off        clears the flag and releases the inhibitor
+#   status     prints the flag, the inhibitor and logind's inhibitor list for it
+#   reconcile  holds the inhibitor when the flag is on, releases it when off. The flag survives a
+#              reboot and the inhibitor does not, so niri runs this at startup.
+# A manual lock (Super+L, the menu) still works. `systemctl suspend` is refused while it is on.
+# Usage: mercury-long-run [--dry-run] on | off | status | reconcile
+# Exit: 0 done, 1 failed, 2 usage.
+set -euo pipefail
+
+UNIT="mercury-long-run.service"
+flag="${XDG_STATE_HOME:-$HOME/.local/state}/mercury/toggles/long-run"
+dry_run=0
+
+usage() {
+  echo "Usage: mercury-long-run [--dry-run] on | off | status | reconcile" >&2
+  exit 2
+}
+
+run() {
+  if ((dry_run)); then
+    printf 'would run:'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+held() {
+  systemctl --user is-active --quiet "$UNIT"
+}
+
+# Tells the shell at once; its directory watch would notice on its own anyway.
+sync_shell() {
+  if ((dry_run)); then
+    echo "would tell the shell: qs -c mercury ipc call flags sync"
+  elif command -v qs >/dev/null 2>&1; then
+    timeout 2 qs -c mercury ipc call flags sync >/dev/null 2>&1 || true
+  fi
+}
+
+hold() {
+  if held; then
+    return 0
+  fi
+  run systemd-run --user --quiet --collect --unit="$UNIT" \
+    --description="Mercury long-run: no sleep, no lock" \
+    --property=PartOf=graphical-session.target \
+    systemd-inhibit --no-ask-password \
+    --what=sleep:idle:handle-lid-switch:handle-suspend-key:handle-hibernate-key \
+    --mode=block --who="Mercury long-run" \
+    --why="Long-run mode: no sleep until mercury-long-run off" sleep infinity
+  ((dry_run)) && return 0
+  # systemd-inhibit fails after the unit starts when logind refuses it, so look again.
+  local i
+  for i in 1 2 3 4 5; do
+    sleep 0.2
+    held || break
+  done
+  if ! held; then
+    echo "The sleep inhibitor did not hold. See: journalctl --user -u $UNIT" >&2
+    return 1
+  fi
+}
+
+release() {
+  if held; then
+    run systemctl --user stop "$UNIT"
+  fi
+}
+
+turn_on() {
+  run mkdir -p -- "$(dirname -- "$flag")"
+  run touch -- "$flag"
+  sync_shell
+  hold
+  ((dry_run)) || echo "Long-run on: the screen may go dark, but no lock and no sleep."
+}
+
+turn_off() {
+  run rm -f -- "$flag"
+  sync_shell
+  release
+  ((dry_run)) || echo "Long-run off: idle lock and sleep are back to normal."
+}
+
+status() {
+  local on=no inhibitor="not held"
+  [[ -e $flag ]] && on=yes
+  held && inhibitor="held ($UNIT)"
+  echo "Long-run flag: $on"
+  echo "Inhibitor:     $inhibitor"
+  if [[ $on == yes ]] && ! held; then
+    echo "Warning: the flag is on but the inhibitor is not held. Run: mercury-long-run reconcile" >&2
+  fi
+  if command -v systemd-inhibit >/dev/null 2>&1; then
+    systemd-inhibit --list --no-pager 2>/dev/null | grep -F "Mercury long-run" || true
+  fi
+}
+
+reconcile() {
+  if [[ -e $flag ]]; then
+    hold
+  else
+    release
+  fi
+}
+
+if [[ ${1:-} == --dry-run ]]; then
+  dry_run=1
+  shift
+fi
+(($# == 1)) || usage
+
+case "$1" in
+  on) turn_on ;;
+  off) turn_off ;;
+  status) status ;;
+  reconcile) reconcile ;;
+  *) usage ;;
+esac

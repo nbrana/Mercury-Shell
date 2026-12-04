@@ -68,7 +68,8 @@ Singleton {
     Quickshell.execDetached(command)
   }
 
-  // Run `command` and call done(stdout, exitCode) once it has exited.
+  // Run `command` and call done(stdout, exitCode) once it has exited. A command that cannot
+  // start calls done("", 127).
   // options: { cwd: "/path" } runs it in that directory.
   function capture(command, done, options) {
     var props = { command: command, done: done }
@@ -87,11 +88,16 @@ Singleton {
       property bool outputDone: false
       property int code: -1
       property bool exited: false
+      property bool started: false
 
       function settle() {
         if (!proc.outputDone || !proc.exited) return
-        if (proc.done) proc.done(proc.output, proc.code)
-        if (typeof proc.destroy === "function") proc.destroy()
+        // A callback that throws must not keep the Process alive: free it either way.
+        try {
+          if (proc.done) proc.done(proc.output, proc.code)
+        } finally {
+          if (typeof proc.destroy === "function") proc.destroy()
+        }
       }
 
       stdout: StdioCollector {
@@ -104,6 +110,18 @@ Singleton {
 
       onExited: (exitCode) => {
         proc.code = exitCode
+        proc.exited = true
+        proc.settle()
+      }
+
+      // A command that cannot start (binary not found) gets no exited or streamFinished
+      // from Quickshell, only running going false without started. Report it the way a
+      // shell does, exit code 127 and no output, so the caller hears back and this is freed.
+      onStarted: proc.started = true
+      onRunningChanged: {
+        if (proc.running || proc.started || proc.exited) return
+        proc.code = 127
+        proc.outputDone = true
         proc.exited = true
         proc.settle()
       }
