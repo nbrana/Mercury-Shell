@@ -5,7 +5,6 @@ import QtQuick.Effects
 import QtQuick.Shapes
 import Quickshell
 import Quickshell.Io
-import Quickshell.Wayland
 import qs.Commons
 import qs.Ui
 import "ImagePickerModel.js" as Model
@@ -172,7 +171,7 @@ Item {
 
   function enableNeighborsWhenReady() {
     for (let i = 0; i < cardRepeater.count; i++) {
-      const card = cardRepeater.itemAt(i)
+      const card = cardRepeater.itemAt(i) as ImagePickerCard
       if (card && card.isSelected && card.previewReady) root.neighborImagesEnabled = true
     }
   }
@@ -346,7 +345,7 @@ Item {
   function allPreviewsSettled() {
     if (!root.opened || root.layoutSettled || root.items.length === 0 || cardRepeater.count === 0) return false
     for (let i = 0; i < cardRepeater.count; i++) {
-      const card = cardRepeater.itemAt(i)
+      const card = cardRepeater.itemAt(i) as ImagePickerCard
       if (!card || !card.previewSettled) return false
     }
     return true
@@ -573,16 +572,16 @@ Item {
           model: visibleItems
           onCountChanged: root.maybeReveal()
 
-          delegate: Item {
+          delegate: ImagePickerCard {
             id: card
             required property int imageIndex
             required property int relativeIndex
 
             readonly property var entry: root.items[card.imageIndex] || null
             readonly property string thumb: card.entry ? card.entry.thumb : ""
-            readonly property bool isSelected: card.imageIndex === root.selectedIndex
-            readonly property bool previewReady: picture.status === Image.Ready || picture.status === Image.Error
-            readonly property bool previewSettled: !card.thumb || card.previewReady
+            isSelected: card.imageIndex === root.selectedIndex
+            previewReady: picture.status === Image.Ready || picture.status === Image.Error
+            previewSettled: !card.thumb || card.previewReady
             readonly property real topLeft: root.skewOffset
             readonly property real bottomRight: card.width - root.skewOffset
 

@@ -653,7 +653,9 @@ parity`). It is read-only. The `qml` section fails only on a qmllint finding tha
 `tools/qmllint-known.txt`, the accepted backlog (line numbers dropped). When you fix one, delete
 its line; `tools/check --update-qml-baseline` rewrites the file. `refs` checks that every
 `mercury-*` command that `menu.json`, the niri binds or the shell (`binDir + "/mercury-..."`)
-runs exists in `bin/`.
+runs exists in `bin/`. CI (`.github/workflows/check.yml`) runs it on every push and pull
+request in an Arch container, without the parity section. To run it before each commit, turn
+on the versioned hook once per clone: `git config core.hooksPath tools/hooks`.
 
 **JS unit tests:** `tests/js/tst_*.qml`, QtTest cases over the plain-JS modules in `shell/`
 (notifications, menu tree and keybinds, dock, image picker, fingerprint, time zones, network,
@@ -673,9 +675,14 @@ cd /home/nb/Mercury-Shell/shell && /usr/lib/qt6/bin/qmllint -I $S -I /usr/lib/qt
 
 Ignore these qmllint messages:
 - `uncreatable-type` for `PanelWindow` and other Quickshell types;
-- `unqualified` info for delegates;
 - "not declared as singleton" when a singleton file is linted directly;
 - `Member "values" not found on type "UntypedObjectModel"` (a false positive).
+
+`unqualified` is not ignored: a file whose delegates reach outer ids starts with
+`pragma ComponentBehavior: Bound`, and each delegate declares the model data it uses as
+`required property`. Read a `Loader.item` or `Repeater.itemAt()` through a type
+(`loader.item as Item`), not as a bare `QObject`. The findings `tools/check` accepts are in
+`tools/qmllint-known.txt`: gaps in Quickshell's own type files, which work at runtime.
 
 Use `let` or `const` for local variables, not `var`. Fix anything else that is an error or a real warning.
 

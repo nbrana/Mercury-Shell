@@ -1,0 +1,20 @@
+# tools/check on every push and pull request: the JS tests, qmllint against the baseline,
+# bash -n and shellcheck, py_compile, JSON, niri validate and the command references.
+# Arch, so Qt, Quickshell, niri and shellcheck are the versions Mercury runs on. The parity
+# section is skipped here: the Omarchy checkout is not part of the repo.
+name: check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install tools
+        run: pacman -Syu --noconfirm --needed git python qt6-declarative quickshell shellcheck niri tzdata
+      - uses: actions/checkout@v4
+      - name: tools/check
+        run: tools/check js qml scripts python json niri refs

@@ -8,7 +8,6 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
-import qs.Commons
 import "Glyphs.js" as Glyphs
 
 StatusButton {

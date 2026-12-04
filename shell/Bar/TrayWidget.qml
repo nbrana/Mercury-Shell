@@ -20,7 +20,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Effects
-import Quickshell
 import Quickshell.Services.SystemTray
 import qs.Commons
 import qs.Ui

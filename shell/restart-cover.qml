@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -32,10 +34,11 @@ ShellRoot {
     model: Quickshell.screens
 
     PanelWindow {
+      id: coverWindow
       required property var modelData
       readonly property bool captured: still.hasContent
 
-      screen: modelData
+      screen: coverWindow.modelData
       color: "transparent"
       anchors { top: true; bottom: true; left: true; right: true }
       exclusionMode: ExclusionMode.Ignore
@@ -47,7 +50,7 @@ ShellRoot {
       ScreencopyView {
         id: still
         anchors.fill: parent
-        captureSource: modelData
+        captureSource: coverWindow.modelData
         live: false
         // The compositor still draws the real pointer above the still.
         paintCursor: false

@@ -4,7 +4,6 @@ import QtQuick
 import Quickshell
 import Quickshell.Bluetooth as QsBt
 import Quickshell.Services.Pipewire
-import qs.Commons
 
 // Bluetooth adapter and devices from Quickshell.Bluetooth (BlueZ). Used by the bluetooth widget
 // and panel. Ported from omarchy/shell/plugins/panels/bluetooth (its Model.js and the sequencing

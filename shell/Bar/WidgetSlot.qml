@@ -118,8 +118,9 @@ Item {
   // The size is read from the widget, not the Loader: the Loader is centred in this slot, so
   // a new slot size moves it, and a moved Loader re-sends its implicit size while this binding
   // is still being evaluated ("Binding loop detected for property implicitWidth" at load).
-  implicitWidth: slot.vertical ? slot.thickness : (loader.item ? loader.item.implicitWidth : 0)
-  implicitHeight: slot.vertical ? (loader.item ? loader.item.implicitHeight : 0) : slot.thickness
+  readonly property Item widget: loader.item as Item
+  implicitWidth: slot.vertical ? slot.thickness : (slot.widget ? slot.widget.implicitWidth : 0)
+  implicitHeight: slot.vertical ? (slot.widget ? slot.widget.implicitHeight : 0) : slot.thickness
   width: implicitWidth
   height: implicitHeight
 

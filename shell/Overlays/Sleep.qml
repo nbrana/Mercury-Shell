@@ -4,7 +4,6 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
-import qs.Ui
 
 // Lock before sleep. logind waits for a "delay" inhibitor before it suspends or hibernates,
 // and lid close is one of those sleeps. This keeps such an inhibitor, locks the session

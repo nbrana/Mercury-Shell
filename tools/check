@@ -49,7 +49,7 @@ skip() { printf '%s== %s: skipped%s (%s)\n' "$c_skip" "$1" "$c_off" "$2"; }
 # Every bash script in the repo: shebang bash, or a migration (sourced, no shebang).
 bash_scripts() {
   local f
-  for f in "$REPO"/bin/* "$REPO"/libexec/* "$REPO"/tools/* "$REPO"/archinstall/* "$REPO"/install.sh; do
+  for f in "$REPO"/bin/* "$REPO"/libexec/* "$REPO"/tools/* "$REPO"/tools/hooks/* "$REPO"/archinstall/* "$REPO"/install.sh; do
     [[ -f $f ]] || continue
     head -n1 -- "$f" | grep -qE '^#!.*\bbash\b' && printf '%s\n' "$f"
   done
@@ -84,7 +84,7 @@ qml_findings() {
     xargs -0 "$QT_BIN/qmllint" -I "$qs" -I /usr/lib/qt6/qml 2>&1 || true) |
     grep -E '^(Warning|Error|Info): .*\[[a-z-]+\]$' |
     # The documented false positives (docs/ARCHITECTURE.md, "Ignore these qmllint messages").
-    grep -vE '\[uncreatable-type\]$|\[unqualified\]$|not declared as singleton in qmldir|UntypedObjectModel' |
+    grep -vE '\[uncreatable-type\]$|not declared as singleton in qmldir|UntypedObjectModel' |
     sed -E 's/^(Warning|Error|Info): ([^:]+):[0-9]+:[0-9]+:/\1: \2:/' |
     sort -u
 }
@@ -98,6 +98,9 @@ check_qml() {
       echo "# qmllint findings accepted for now (tools/check qml fails on any other)."
       echo "# One per line, line numbers dropped. Fix one and delete its line; regenerate"
       echo "# with tools/check --update-qml-baseline."
+      echo "# The ones left (2026-12-03) are gaps in Quickshell 0.3's own type files, not code"
+      echo "# faults: opaque stubs named PopupAnchor, Margins and QuickshellScreenInfo shadow the"
+      echo "# real types, and AuthFlow and BluetoothAdapter do not resolve. They work at runtime."
       cat "$found"
     } >"$QML_BASELINE"
     pass qml "(baseline rewritten: $(wc -l <"$found") findings in tools/qmllint-known.txt)"
