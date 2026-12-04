@@ -145,6 +145,7 @@ trust_token() {
     return 0
   fi
   [[ -L $trust_file ]] && die "$trust_file is a symlink; remove it to create a trust token"
+  # shellcheck disable=SC2174  # only the deepest directory needs mode 700
   mkdir -p -m 700 -- "$(dirname -- "$trust_file")"
   tok=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
   [[ $tok =~ ^[0-9a-f]{32}$ ]] || die "could not make a trust token"
@@ -264,6 +265,7 @@ fi
 hint_count=$((${#hints[@]} / 3))
 
 if command -v busctl >/dev/null 2>&1; then
+  # shellcheck disable=SC1083  # the D-Bus signature's braces are literal
   cmd=(
     busctl --user -- call
     org.freedesktop.Notifications /org/freedesktop/Notifications

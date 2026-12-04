@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# tools/check: every check in docs/ARCHITECTURE.md "Checking your work", in one run.
+# Read-only: it writes only to a temporary directory, never to the repo or the live
+# session. Sections:
+#   js       the JS unit tests in tests/js (qmltestrunner, offscreen)
+#   qml      qmllint over shell/, minus the documented false positives; fails on a
+#            warning not listed in tools/qmllint-known.txt
+#   scripts  bash -n and shellcheck (warnings and errors) on every bash script
+#   python   py_compile on the Python scripts in bin/
+#   json     every .json file in the repo parses (menu.json is JSONC: the js tests parse it)
+#   niri     niri validate on niri/mercury.kdl, and on ~/.config/niri/config.kdl if present
+#   refs     every mercury-* command menu.json, the niri binds and the shell run is in bin/
+#   parity   tools/parity-check.sh (only when an Omarchy checkout is at ./omarchy)
+# Usage: tools/check [--update-qml-baseline] [section...]   (default: all sections)
+# Exit: 0 all passed (skipped sections count as passed), 1 a section failed, 2 usage.
+set -euo pipefail
+
+REPO=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd)
+QT_BIN=${QT_BIN:-/usr/lib/qt6/bin}
+QML_BASELINE=$REPO/tools/qmllint-known.txt
+ALL=(js qml scripts python json niri refs parity)
+
+update_baseline=0
+sections=()
+while (($#)); do
+  case "$1" in
+    --update-qml-baseline) update_baseline=1; shift ;;
+    -h | --help) sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    js | qml | scripts | python | json | niri | refs | parity) sections+=("$1"); shift ;;
+    *) echo "Usage: tools/check [--update-qml-baseline] [${ALL[*]}]..." >&2; exit 2 ;;
+  esac
+done
+((${#sections[@]})) || sections=("${ALL[@]}")
+((update_baseline)) && sections=(qml)
+
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/mercury-check.XXXXXX")
+trap 'rm -rf -- "$TMP"' EXIT
+
+if [[ -t 1 ]]; then
+  c_ok=$'\e[32m' c_fail=$'\e[31m' c_skip=$'\e[33m' c_off=$'\e[0m'
+else
+  c_ok='' c_fail='' c_skip='' c_off=''
+fi
+failed=()
+pass() { printf '%s== %s: ok%s %s\n' "$c_ok" "$1" "$c_off" "${2:-}"; }
+fail() { printf '%s== %s: FAILED%s %s\n' "$c_fail" "$1" "$c_off" "${2:-}"; failed+=("$1"); }
+skip() { printf '%s== %s: skipped%s (%s)\n' "$c_skip" "$1" "$c_off" "$2"; }
+
+# Every bash script in the repo: shebang bash, or a migration (sourced, no shebang).
+bash_scripts() {
+  local f
+  for f in "$REPO"/bin/* "$REPO"/libexec/* "$REPO"/tools/* "$REPO"/archinstall/* "$REPO"/install.sh; do
+    [[ -f $f ]] || continue
+    head -n1 -- "$f" | grep -qE '^#!.*\bbash\b' && printf '%s\n' "$f"
+  done
+  for f in "$REPO"/migrations/*.sh; do [[ -f $f ]] && printf '%s\n' "$f"; done
+  return 0
+}
+
+check_js() {
+  local runner=$QT_BIN/qmltestrunner
+  [[ -x $runner ]] || { skip js "no $runner (qt6-declarative)"; return; }
+  local out=$TMP/js.txt rc=0
+  QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 QT_FORCE_STDERR_LOGGING=1 \
+    "$runner" -input "$REPO/tests/js" >"$out" 2>&1 || rc=$?
+  local totals
+  totals=$(grep -E '^Totals:' "$out" | tail -n1 || true)
+  if ((rc == 0)) && [[ -n $totals ]]; then
+    pass js "(${totals#Totals: })"
+  else
+    grep -E '^(FAIL!|   (Actual|Expected|Loc)|QWARN)|[Ee]rror' "$out" | head -n 60 || true
+    fail js "(${totals:-the runner did not finish; see above})"
+  fi
+}
+
+# "file: message [category]" with the line and column dropped, so moving code does not
+# churn the baseline.
+qml_findings() {
+  local qs=$TMP/qs
+  mkdir -p "$qs/qs"
+  local d
+  for d in Commons Services Ui; do ln -sfn "$REPO/shell/$d" "$qs/qs/$d"; done
+  (cd "$REPO/shell" && find . -name '*.qml' -printf '%P\0' | sort -z |
+    xargs -0 "$QT_BIN/qmllint" -I "$qs" -I /usr/lib/qt6/qml 2>&1 || true) |
+    grep -E '^(Warning|Error|Info): .*\[[a-z-]+\]$' |
+    # The documented false positives (docs/ARCHITECTURE.md, "Ignore these qmllint messages").
+    grep -vE '\[uncreatable-type\]$|\[unqualified\]$|not declared as singleton in qmldir|UntypedObjectModel' |
+    sed -E 's/^(Warning|Error|Info): ([^:]+):[0-9]+:[0-9]+:/\1: \2:/' |
+    sort -u
+}
+
+check_qml() {
+  [[ -x $QT_BIN/qmllint ]] || { skip qml "no $QT_BIN/qmllint"; return; }
+  local found=$TMP/qml.txt known=$TMP/qml-known.txt
+  qml_findings >"$found"
+  if ((update_baseline)); then
+    {
+      echo "# qmllint findings accepted for now (tools/check qml fails on any other)."
+      echo "# One per line, line numbers dropped. Fix one and delete its line; regenerate"
+      echo "# with tools/check --update-qml-baseline."
+      cat "$found"
+    } >"$QML_BASELINE"
+    pass qml "(baseline rewritten: $(wc -l <"$found") findings in tools/qmllint-known.txt)"
+    return
+  fi
+  grep -vE '^\s*(#|$)' "$QML_BASELINE" 2>/dev/null | sort -u >"$known" || true
+  local new gone
+  new=$(comm -23 "$found" "$known")
+  gone=$(comm -13 "$found" "$known")
+  [[ -z $gone ]] || printf 'Fixed, delete from tools/qmllint-known.txt:\n%s\n' "$gone"
+  if [[ -n $new ]]; then
+    printf '%s\n' "$new"
+    fail qml "($(printf '%s\n' "$new" | wc -l) new qmllint findings)"
+  else
+    pass qml "($(wc -l <"$known") known findings in tools/qmllint-known.txt)"
+  fi
+}
+
+check_scripts() {
+  local f bad=0 count=0
+  local -a files=()
+  mapfile -t files < <(bash_scripts)
+  for f in "${files[@]}"; do
+    count=$((count + 1))
+    bash -n -- "$f" 2>&1 || bad=$((bad + 1))
+  done
+  local note="($count scripts, bash -n"
+  if command -v shellcheck >/dev/null; then
+    # Warnings and errors; notes and style are advisory. A deliberate exception gets a
+    # `# shellcheck disable=SCnnnn  # why` line above it.
+    shellcheck -x -S warning -s bash -- "${files[@]}" || bad=$((bad + 1))
+    note+=", shellcheck -S warning)"
+  else
+    note+="; shellcheck not installed: pacman -S shellcheck)"
+  fi
+  ((bad == 0)) && pass scripts "$note" || fail scripts "$note"
+}
+
+check_python() {
+  local py f bad=0 count=0
+  py=$(command -v python3 || command -v python || true)
+  [[ -n $py ]] || { skip python "no python"; return; }
+  for f in "$REPO"/bin/* "$REPO"/libexec/*; do
+    [[ -f $f ]] && head -n1 -- "$f" | grep -qE '^#!.*\bpython' || continue
+    count=$((count + 1))
+    PYTHONPYCACHEPREFIX=$TMP/pycache "$py" -m py_compile "$f" || bad=$((bad + 1))
+  done
+  ((bad == 0)) && pass python "($count scripts)" || fail python "($count scripts)"
+}
+
+check_json() {
+  local py
+  py=$(command -v python3 || command -v python || true)
+  [[ -n $py ]] || { skip json "no python"; return; }
+  local -a files=()
+  mapfile -d '' files < <(cd "$REPO" && find . \( -path ./omarchy -o -path ./noctalia -o -path ./.git \) -prune \
+    -o -name '*.json' ! -path ./shell/Menu/menu.json -print0)
+  if (cd "$REPO" && "$py" -I -c '
+import json, sys
+bad = 0
+for name in sys.argv[1:]:
+    try:
+        with open(name, encoding="utf-8") as f:
+            json.load(f)
+    except Exception as e:
+        print(f"{name}: {e}")
+        bad += 1
+sys.exit(1 if bad else 0)' "${files[@]}"); then
+    pass json "(${#files[@]} files)"
+  else
+    fail json
+  fi
+}
+
+check_niri() {
+  command -v niri >/dev/null || { skip niri "niri not installed"; return; }
+  local bad=0 note="(niri/mercury.kdl"
+  niri validate -c "$REPO/niri/mercury.kdl" >"$TMP/niri.txt" 2>&1 || { cat "$TMP/niri.txt"; bad=1; }
+  if [[ -f $HOME/.config/niri/config.kdl ]]; then
+    niri validate -c "$HOME/.config/niri/config.kdl" >"$TMP/niri.txt" 2>&1 || { cat "$TMP/niri.txt"; bad=1; }
+    note+=", ~/.config/niri/config.kdl"
+  fi
+  ((bad == 0)) && pass niri "$note)" || fail niri "$note)"
+}
+
+# Command names that a menu row, a niri bind or the shell runs. Other mercury-* strings
+# (layer namespaces, hint names, runtime files) are not commands and are not matched.
+check_refs() {
+  local missing=() name
+  while read -r name; do
+    [[ -n $name && ! -e $REPO/bin/$name ]] && missing+=("$name")
+  done < <(
+    {
+      grep -ohE '"mercury-[a-z0-9-]+"' "$REPO/shell/Menu/menu.json" "$REPO/niri/mercury.kdl"
+      grep -rohE 'binDir\s*\+\s*"/mercury-[a-z0-9-]+"' "$REPO/shell" --include='*.qml' --include='*.js'
+      grep -rohE 'Util\.run[A-Za-z]*\(\s*\[\s*"mercury-[a-z0-9-]+"' "$REPO/shell" --include='*.qml'
+    } | grep -oE 'mercury-[a-z0-9-]+' | sort -u
+  )
+  if ((${#missing[@]})); then
+    printf 'Not in bin/: %s\n' "${missing[@]}"
+    fail refs "(${#missing[@]} missing)"
+  else
+    pass refs
+  fi
+}
+
+check_parity() {
+  local omarchy=${MERCURY_OMARCHY:-$REPO/omarchy}
+  [[ -d $omarchy ]] || { skip parity "no Omarchy checkout at $omarchy"; return; }
+  if "$REPO/tools/parity-check.sh" --omarchy "$omarchy" >"$TMP/parity.txt" 2>&1; then
+    pass parity
+  else
+    cat "$TMP/parity.txt"
+    fail parity "(unexplained differences; record decisions in tools/parity-skips.txt)"
+  fi
+}
+
+for section in "${sections[@]}"; do "check_$section"; done
+
+if ((${#failed[@]})); then
+  printf '%sFailed: %s%s\n' "$c_fail" "${failed[*]}" "$c_off"
+  exit 1
+fi

@@ -26,6 +26,7 @@ terminal_info() {
 load_terminal() {
   local info
   info=$(terminal_info "$1") || usage
+  # shellcheck disable=SC2034  # TERM_SOURCE is read to keep the fields in place
   read -r TERM_CMD TERM_DESKTOP TERM_PKG TERM_SOURCE TERM_LABEL <<<"$info"
 }
 

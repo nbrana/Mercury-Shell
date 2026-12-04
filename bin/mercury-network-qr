@@ -106,6 +106,7 @@ fi
 while IFS= read -r line; do
   row=""
   for (( column = 0; column < ${#line}; column += 2 )); do
+    # shellcheck disable=SC2324  # row is a string of bits: += appends on purpose
     [[ ${line:column:2} == *#* ]] && row+=1 || row+=0
   done
   printf '%s\n' "$row"

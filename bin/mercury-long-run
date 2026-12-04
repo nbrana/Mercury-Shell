@@ -61,6 +61,7 @@ hold() {
   ((dry_run)) && return 0
   # systemd-inhibit fails after the unit starts when logind refuses it, so look again.
   local i
+  # shellcheck disable=SC2034  # i only counts the retries
   for i in 1 2 3 4 5; do
     sleep 0.2
     held || break

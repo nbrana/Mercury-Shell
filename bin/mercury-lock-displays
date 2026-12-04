@@ -39,6 +39,7 @@ off() {
   if have_kbd; then
     # -s saves the current level in brightnessctl's own state, -r brings it back.
     if run brightnessctl -q -s -d "$KBD" set 0; then
+      # shellcheck disable=SC2174  # only the deepest directory needs mode 700
       ((dry_run)) || { mkdir -p -m 700 -- "$state_dir" && : >"$saved"; }
     fi
   fi

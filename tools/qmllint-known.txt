@@ -1,0 +1,23 @@
+# qmllint findings accepted for now (tools/check qml fails on any other).
+# One per line, line numbers dropped. Fix one and delete its line; regenerate
+# with tools/check --update-qml-baseline.
+Info: Bar/CameraWidget.qml: Unused import [unused-imports]
+Info: Bar/KeyboardLayoutWidget.qml: Unused import [unused-imports]
+Info: Bar/panels/CalendarPanel.qml: Unused import [unused-imports]
+Info: Bar/TrayWidget.qml: Unused import [unused-imports]
+Info: Overlays/ImagePicker.qml: Unused import [unused-imports]
+Info: Overlays/LockSurface.qml: Unused import [unused-imports]
+Info: Overlays/Sleep.qml: Unused import [unused-imports]
+Info: Services/Bluetooth.qml: Unused import [unused-imports]
+Warning: Bar/BarTooltip.qml: Could not find property "edges". [missing-property]
+Warning: Bar/BarTooltip.qml: Could not find property "gravity". [missing-property]
+Warning: Bar/BarTooltip.qml: Could not find property "item". [missing-property]
+Warning: Bar/WidgetSlot.qml: Member "implicitHeight" not found on type "QObject" [missing-property]
+Warning: Bar/WidgetSlot.qml: Member "implicitWidth" not found on type "QObject" [missing-property]
+Warning: Overlays/ImagePicker.qml: Member "devicePixelRatio" not found on type "QuickshellScreenInfo" [missing-property]
+Warning: Overlays/ImagePicker.qml: Member "isSelected" not found on type "QQuickItem" [missing-property]
+Warning: Overlays/ImagePicker.qml: Member "previewReady" not found on type "QQuickItem" [missing-property]
+Warning: Overlays/ImagePicker.qml: Member "previewSettled" not found on type "QQuickItem" [missing-property]
+Warning: Overlays/Osd.qml: Could not find property "bottom". [missing-property]
+Warning: Overlays/Polkit.qml: Type "AuthFlow" of property "flow" not found. This is likely due to a missing dependency entry or a type not being exposed declaratively. [unresolved-type]
+Warning: Services/Bluetooth.qml: Type "BluetoothAdapter" of property "defaultAdapter" not found. This is likely due to a missing dependency entry or a type not being exposed declaratively. [unresolved-type]

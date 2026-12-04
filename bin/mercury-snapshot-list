@@ -27,6 +27,7 @@ fi
 # Reads the root config as your user when snapper allows it (ALLOW_USERS). Otherwise it uses sudo,
 # but only from a terminal: the menu's list row runs without one, where sudo cannot ask.
 # --csvout lines are: number,date,description (the header and blank lines are skipped).
+# shellcheck disable=SC2054  # number,date,description is one --columns argument
 list_args=(-c root --csvout list --columns number,date,description)
 if rows=$(snapper "${list_args[@]}" 2>/dev/null); then
   :

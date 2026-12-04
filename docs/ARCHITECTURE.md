@@ -647,6 +647,21 @@ Commands the shell or `bin/` calls, with the package that provides each:
 
 ## Checking your work
 
+`tools/check` runs every check below in one go and exits non-zero if any fails:
+`tools/check` for all of them, or name sections (`js qml scripts python json niri refs
+parity`). It is read-only. The `qml` section fails only on a qmllint finding that is not in
+`tools/qmllint-known.txt`, the accepted backlog (line numbers dropped). When you fix one, delete
+its line; `tools/check --update-qml-baseline` rewrites the file. `refs` checks that every
+`mercury-*` command that `menu.json`, the niri binds or the shell (`binDir + "/mercury-..."`)
+runs exists in `bin/`.
+
+**JS unit tests:** `tests/js/tst_*.qml`, QtTest cases over the plain-JS modules in `shell/`
+(notifications, menu tree and keybinds, dock, image picker, fingerprint, time zones, network,
+Tailscale, audio, glyphs). `tools/check js` runs them; to run them directly:
+`QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 /usr/lib/qt6/bin/qmltestrunner -input tests/js`.
+They import the modules by relative path and need no Quickshell. The Menu case also parses the
+real `menu.json` and `niri/mercury.kdl`. Add a case when you change a JS module's behaviour.
+
 Quickshell's import resolver needs a `qs/` tree. Build one in a temporary directory and
 lint against it:
 

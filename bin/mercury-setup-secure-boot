@@ -33,6 +33,7 @@ loader=unknown
 if command -v efibootmgr >/dev/null 2>&1; then
   current=$(efibootmgr 2>/dev/null | sed -n 's/^BootCurrent: //p')
   entry=$(efibootmgr 2>/dev/null | grep -i "^Boot$current" || true)
+  # shellcheck disable=SC2221,SC2222  # the EFI path pattern is redundant with *systemd-boot* (same loader)
   case ${entry,,} in
     *systemd-boot* | *systemd\\systemd-bootx64.efi* | *"linux boot manager"*) loader=systemd-boot ;;
     *grub*) loader=grub ;;

@@ -25,6 +25,7 @@ state_dir="${XDG_RUNTIME_DIR:-/tmp/mercury-$UID}/mercury"
 last_file="$state_dir/clipboard-last"
 
 remember() {
+  # shellcheck disable=SC2174  # only the deepest directory needs mode 700
   [[ -d $state_dir ]] || mkdir -p -m 700 -- "$state_dir"
   printf '%s\n' "$1" >"$last_file"
 }

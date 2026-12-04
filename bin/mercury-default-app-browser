@@ -40,6 +40,7 @@ current_desktop() {
   local id
   id=$(env -u BROWSER XDG_CURRENT_DESKTOP= xdg-settings get default-web-browser 2>/dev/null || true)
   if [[ -z $id ]]; then
+    # shellcheck disable=SC1007  # an empty XDG_CURRENT_DESKTOP for this command only
     id=$(XDG_CURRENT_DESKTOP= xdg-mime query default x-scheme-handler/https 2>/dev/null || true)
   fi
   printf '%s\n' "$id"

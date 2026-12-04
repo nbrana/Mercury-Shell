@@ -45,6 +45,7 @@ if [[ -f $key ]]; then
 else
   read -r -p "Create an SSH key for GitHub and other hosts? [y/N] " answer
   if [[ ${answer,,} == y || ${answer,,} == yes ]]; then
+    # shellcheck disable=SC2174  # only the deepest directory needs mode 700
     mkdir -p -m 700 -- "$HOME/.ssh"
     ssh-keygen -t ed25519 -C "$(git config --global user.email)" -f "$key"
   fi

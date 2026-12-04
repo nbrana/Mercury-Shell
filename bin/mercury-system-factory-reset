@@ -30,6 +30,7 @@ usage() {
 dry_run=0
 mode=reset
 for arg in "$@"; do
+  # shellcheck disable=SC2209  # set is the mode's value, not a command
   case "$arg" in
     --dry-run) dry_run=1 ;;
     --set-baseline) [[ $mode == reset ]] || usage; mode=set ;;
